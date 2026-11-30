@@ -9,6 +9,7 @@
 #include "mcp_server.h"
 #include "assets.h"
 #include "settings.h"
+#include "ota_policy.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -477,7 +478,7 @@ void Application::CheckNewVersion() {
         }
 
         // 检查是否需要激活
-        if (ota_->HasActivationChallenge()) {
+        if (ota_->HasActivationChallenge() && ActivationChallengeErasesNvs(ota_->GetCheckVersionUrl())) {
             ESP_LOGI(TAG, "Device needs activation");
             
             // 显示 wificonfig 表情
@@ -529,12 +530,18 @@ void Application::InitializeProtocol() {
 
     display->SetStatus(Lang::Strings::LOADING_PROTOCOL());
 
-    if (ota_->HasMqttConfig()) {
-        protocol_ = std::make_unique<MqttProtocol>();
-    } else if (ota_->HasWebsocketConfig()) {
+    Settings ws_settings("websocket", false);
+    BootProtocolInput protocol_input;
+    protocol_input.ota_has_mqtt = ota_->HasMqttConfig();
+    protocol_input.ota_has_websocket = ota_->HasWebsocketConfig();
+    protocol_input.nvs_websocket_url = ws_settings.GetString("url");
+    protocol_input.config_websocket_url = CONFIG_WEBSOCKET_URL;
+    if (ChooseBootProtocol(protocol_input) == BootProtocol::kWebsocket) {
         protocol_ = std::make_unique<WebsocketProtocol>();
     } else {
-        ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
+        if (!protocol_input.ota_has_mqtt) {
+            ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
+        }
         protocol_ = std::make_unique<MqttProtocol>();
     }
 

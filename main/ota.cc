@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "assets/lang_config.h"
 #include "tunnel_access.h"
+#include "ota_policy.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -46,15 +47,15 @@ Ota::~Ota() {
 
 std::string Ota::GetCheckVersionUrl() {
     Settings settings("wifi", false);
-    std::string url = settings.GetString("ota_url");
-    if (url.empty()) {
+    CheckVersionUrlInput input;
+    input.nvs_ota_url = settings.GetString("ota_url");
+    input.config_ota_url = CONFIG_OTA_URL;
 #if CONFIG_FIRMWARE_REGION_OVERSEAS
-        url = "https://xl-api.luwudynamics.ai/xiaolu/ota/";
+    input.overseas = true;
 #else
-        url = "https://xl-api.xgorobot.com/xiaolu/ota/";
+    input.overseas = false;
 #endif
-    }
-    return url;
+    return ResolveCheckVersionUrl(input);
 }
 
 std::unique_ptr<Http> Ota::SetupHttp() {
