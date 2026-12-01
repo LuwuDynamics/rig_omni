@@ -129,6 +129,34 @@ int main() {
     Expect(linxis_fg != bot_fg && linxis_fg != grok_fg, "foregrounds differ");
     Expect(RecolorPixel(white, 10, 240, SpeakerFace{}) == white, "inactive leaves pixel");
 
+    const PixelRect full = CenteredImageRect(240, 240, 240, 240);
+    const PixelRect badge = CameraBadgeRect(240);
+    const uint16_t photo_dark = 0x1082;
+    const uint16_t photo_mid = Rgb888ToPanel565(0x336699);
+    const uint16_t cam_green = Rgb888ToPanel565(0x00C853);
+    const uint16_t cam_white = Rgb888ToPanel565(0xFFFFFF);
+    Expect(RecolorFacePixel(photo_dark, 20, 120, 240, grok, full, PixelRect{}) == photo_dark,
+           "preview keeps dark photo pixel");
+    Expect(RecolorFacePixel(photo_mid, 200, 200, 240, grok, full, PixelRect{}) == photo_mid,
+           "preview keeps mid photo pixel");
+    Expect(photo_dark != photo_mid, "photo pixels differ");
+    Expect(RecolorPixel(cam_green, 10, 240, grok) == RecolorPixel(cam_white, 10, 240, grok),
+           "unmasked CAM green collapses into white");
+    Expect(PanelPixelLuma(cam_green) >= 280, "CAM green counts as bright");
+    Expect(RecolorFacePixel(cam_green, badge.x + 4, badge.y + 4, 240, grok, PixelRect{}, badge) == cam_green,
+           "badge keeps green");
+    Expect(RecolorFacePixel(cam_white, badge.x + 20, badge.y + 8, 240, grok, PixelRect{}, badge) == cam_white,
+           "badge keeps CAM text");
+    Expect(cam_green != cam_white, "CAM text differs from green");
+    Expect(RecolorFacePixel(cam_green, badge.x + 4, badge.y + 4, 240, nemo, PixelRect{}, badge) == cam_green,
+           "nemo leaves CAM green");
+    Expect(RecolorFacePixel(cam_white, badge.x + 20, badge.y + 8, 240, nemo, PixelRect{}, badge) == cam_white,
+           "nemo leaves CAM text");
+    Expect(RecolorFacePixel(photo_dark, 20, 120, 240, grok, PixelRect{}, badge) == RecolorPixel(photo_dark, 120, 240, grok),
+           "face outside badge still recolors");
+    Expect(RecolorFacePixel(photo_mid, 8, 180, 240, grok, full, badge) == photo_mid,
+           "full preview keeps the photo under the palette");
+
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);
         return 1;

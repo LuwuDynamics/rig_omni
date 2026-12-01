@@ -106,6 +106,38 @@ inline int PanelPixelLuma(uint16_t panel) {
     return r * 8 + g * 4 + b * 8;
 }
 
+struct PixelRect {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+};
+
+inline bool RectContains(const PixelRect& rect, int x, int y) {
+    if (rect.w <= 0 || rect.h <= 0) {
+        return false;
+    }
+    return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
+}
+
+inline PixelRect CenteredImageRect(int panel_width, int panel_height, int image_width, int image_height) {
+    PixelRect rect;
+    rect.w = image_width;
+    rect.h = image_height;
+    rect.x = (panel_width - image_width) / 2;
+    rect.y = (panel_height - image_height) / 2;
+    return rect;
+}
+
+inline PixelRect CameraBadgeRect(int panel_width) {
+    PixelRect rect;
+    rect.w = 80;
+    rect.h = 32;
+    rect.y = 4;
+    rect.x = panel_width > rect.w ? (panel_width - rect.w) / 2 : 0;
+    return rect;
+}
+
 inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace& face) {
     if (!face.active) {
         return src;
@@ -126,4 +158,12 @@ inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace&
                      : MixRgb(face.background, face.foreground, t, scale);
     }
     return Rgb888ToPanel565(rgb);
+}
+
+inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const SpeakerFace& face,
+                                 const PixelRect& preview, const PixelRect& camera) {
+    if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
+        return src;
+    }
+    return RecolorPixel(src, y, height, face);
 }

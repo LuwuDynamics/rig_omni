@@ -90,6 +90,10 @@ void CustomWakeWord::ParseWakenetModelConfig() {
 bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) {
     codec_ = codec;
     commands_.clear();
+    if (multinet_model_data_ != nullptr && multinet_ != nullptr) {
+        multinet_->destroy(multinet_model_data_);
+        multinet_model_data_ = nullptr;
+    }
 
     if (models_list == nullptr) {
         language_ = "cn";
@@ -133,6 +137,10 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
         }
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Failed to add command %s", commands_[i].command.c_str());
+            if (multinet_model_data_ != nullptr && multinet_ != nullptr) {
+                multinet_->destroy(multinet_model_data_);
+                multinet_model_data_ = nullptr;
+            }
             return false;
         }
     }

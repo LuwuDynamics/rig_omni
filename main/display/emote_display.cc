@@ -70,9 +70,12 @@ static bool OnFlushIoReady(const esp_lcd_panel_io_handle_t panel_io,
 static uint16_t* s_flush_bounce[2] = {};
 static uint8_t s_flush_bounce_idx = 0;
 static size_t s_flush_bounce_size = 0;
+static int s_panel_width = 0;
 static int s_panel_height = 0;
 static SpeakerFace s_speaker_faces[2] = {};
 static std::atomic<int> s_speaker_face_published{0};
+static std::atomic<uint64_t> s_keep_preview{0};
+static std::atomic<uint64_t> s_keep_camera{0};
 
 static void PublishSpeakerFace(const SpeakerFace& face) {
     const int next = s_speaker_face_published.load(std::memory_order_relaxed) ^ 1;
@@ -85,16 +88,43 @@ static SpeakerFace LoadSpeakerFace() {
     return s_speaker_faces[current];
 }
 
-static void RecolorFlush(uint16_t* pixels, int width, int rows, int y_start) {
+static uint64_t PackRect(const PixelRect& rect) {
+    const auto field = [](int value) {
+        return static_cast<uint64_t>(static_cast<uint16_t>(static_cast<int16_t>(value)));
+    };
+    return field(rect.x) | (field(rect.y) << 16) | (field(rect.w) << 32) | (field(rect.h) << 48);
+}
+
+static PixelRect UnpackRect(uint64_t bits) {
+    PixelRect rect;
+    rect.x = static_cast<int16_t>(bits & 0xFFFF);
+    rect.y = static_cast<int16_t>((bits >> 16) & 0xFFFF);
+    rect.w = static_cast<int16_t>((bits >> 32) & 0xFFFF);
+    rect.h = static_cast<int16_t>((bits >> 48) & 0xFFFF);
+    return rect;
+}
+
+static void PublishKeep(bool preview, const PixelRect& rect) {
+    const uint64_t bits = PackRect(rect);
+    if (preview) {
+        s_keep_preview.store(bits, std::memory_order_release);
+    } else {
+        s_keep_camera.store(bits, std::memory_order_release);
+    }
+}
+
+static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int y_start) {
     const SpeakerFace face = LoadSpeakerFace();
     if (!face.active || s_panel_height <= 0 || width <= 0 || rows <= 0) {
         return;
     }
+    const PixelRect preview = UnpackRect(s_keep_preview.load(std::memory_order_acquire));
+    const PixelRect camera = UnpackRect(s_keep_camera.load(std::memory_order_acquire));
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
         const int y = y_start + row;
-        for (int x = 0; x < width; ++x) {
-            line[x] = RecolorPixel(line[x], y, s_panel_height, face);
+        for (int col = 0; col < width; ++col) {
+            line[col] = RecolorFacePixel(line[col], x_start + col, y, s_panel_height, face, preview, camera);
         }
     }
 }
@@ -110,7 +140,7 @@ static void OnFlushCallback(int x_start, int y_start, int x_end, int y_end, cons
             uint16_t* pixels = s_flush_bounce[s_flush_bounce_idx];
             memcpy(pixels, data, len);
             const int width = rows > 0 ? static_cast<int>(len / (sizeof(uint16_t) * static_cast<size_t>(rows))) : 0;
-            RecolorFlush(pixels, width, rows, y_start);
+            RecolorFlush(pixels, width, rows, x_start, y_start);
             src = pixels;
             s_flush_bounce_idx ^= 1;
         }
@@ -189,6 +219,7 @@ static emote_handle_t InitializeEmote(const esp_lcd_panel_handle_t panel, const 
         .user_data = (void*)panel,
     };
 
+    s_panel_width = width;
     s_panel_height = height;
     emote_handle_t emote_handle = emote_init(&emote_cfg);
     if (!emote_handle) {
@@ -237,6 +268,8 @@ EmoteDisplay::~EmoteDisplay()
         emote_deinit(emote_handle_);
         emote_handle_ = nullptr;
     }
+    PublishKeep(true, PixelRect{});
+    PublishKeep(false, PixelRect{});
 }
 
 void EmoteDisplay::SetEmotion(const char* const emotion)
@@ -313,6 +346,7 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
         if (preview_timer_) {
             esp_timer_stop(preview_timer_);
         }
+        PublishKeep(true, PixelRect{});
         ESP_LOGI(TAG, "SetPreviewRgb565: Hide preview");
         return;
     }
@@ -341,6 +375,7 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
                     gfx_obj_set_visible(display->preview_obj_, false);
                     emote_unlock(display->emote_handle_);
                 }
+                PublishKeep(true, PixelRect{});
             },
             .arg = this,
             .dispatch_method = ESP_TIMER_TASK,
@@ -361,6 +396,7 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
         if (!preview_data_) {
             ESP_LOGE(TAG, "Failed to allocate preview data buffer");
             preview_data_size_ = 0;
+            PublishKeep(true, PixelRect{});
             return;
         }
         preview_data_size_ = data_size;
@@ -383,10 +419,10 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
     preview_img_dsc_.data = preview_data_;
     preview_img_dsc_.data_size = data_size;
 
-    // 设置图像并显示
     emote_lock(emote_handle_);
     gfx_img_set_src(preview_obj_, &preview_img_dsc_);
     gfx_obj_align(preview_obj_, GFX_ALIGN_CENTER, 0, 0);
+    PublishKeep(true, CenteredImageRect(s_panel_width, s_panel_height, width, height));
     gfx_obj_set_visible(preview_obj_, true);
     emote_unlock(emote_handle_);
 
@@ -455,14 +491,22 @@ void EmoteDisplay::SetCameraIndicator(bool visible)
             ESP_LOGE(TAG, "Failed to create camera indicator");
             return;
         }
+        const PixelRect badge = CameraBadgeRect(s_panel_width);
         gfx_label_set_text(camera_indicator_, "CAM");
         gfx_label_set_color(camera_indicator_, GFX_COLOR_HEX(0xFFFFFF));
         gfx_label_set_bg_enable(camera_indicator_, true);
         gfx_label_set_bg_color(camera_indicator_, GFX_COLOR_HEX(0x00C853));
-        gfx_obj_align(camera_indicator_, GFX_ALIGN_TOP_MID, 0, 4);
+        gfx_label_set_text_align(camera_indicator_, GFX_TEXT_ALIGN_CENTER);
+        gfx_obj_set_size(camera_indicator_, badge.w, badge.h);
+        gfx_obj_align(camera_indicator_, GFX_ALIGN_TOP_MID, 0, badge.y);
     }
     gfx_obj_set_visible(camera_indicator_, camera_indicator_on_);
     emote_unlock(emote_handle_);
+    if (camera_indicator_on_ && camera_indicator_ != nullptr) {
+        PublishKeep(false, CameraBadgeRect(s_panel_width));
+    } else {
+        PublishKeep(false, PixelRect{});
+    }
 }
 
 void EmoteDisplay::RefreshAll()

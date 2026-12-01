@@ -353,6 +353,8 @@ def main():
     parser = argparse.ArgumentParser(description='Build the spiffs assets partition')
     parser.add_argument('--wakenet_model', help='Path to wakenet model directory')
     parser.add_argument('--multinet_commands', help='JSON file with multinet wake commands')
+    parser.add_argument('--wake_word_threshold', type=int, default=20,
+                        help='Wake word threshold in percent (20 means 0.2)')
     parser.add_argument('--text_font', help='Path to text font file')
     parser.add_argument('--emoji_collection', help='Path to emoji collection directory')
 
@@ -399,8 +401,10 @@ def main():
         sys.path.insert(0, tools_dir)
         from build_default_assets import load_multinet_commands, make_multinet_model_info
         language, commands = load_multinet_commands(args.multinet_commands)
-        multinet_model = make_multinet_model_info(language, commands)
+        threshold = args.wake_word_threshold / 100.0
+        multinet_model = make_multinet_model_info(language, commands, threshold)
         print("  multinet commands: %s" % ", ".join(item["text"] for item in commands))
+        print("  wake word threshold: %s" % threshold)
 
     # Generate index.json
     generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_collection, layout_json, multinet_model)

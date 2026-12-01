@@ -390,10 +390,28 @@ function(build_board_custom_assets assets_partition_size)
         set(MULTINET_COMMANDS_JSON "${CMAKE_CURRENT_SOURCE_DIR}/boards/${BOARD_DIR}/multinet_commands.json")
         if(EXISTS "${MULTINET_COMMANDS_JSON}" AND CONFIG_USE_CUSTOM_WAKE_WORD)
             list(APPEND BUILD_ARGS "--multinet_commands" "${MULTINET_COMMANDS_JSON}")
-            list(APPEND WAKENET_STAGING_CMDS
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/mn7_en" "${WAKENET_STAGING}/mn7_en"
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/fst" "${WAKENET_STAGING}/fst"
-            )
+            list(APPEND BUILD_ARGS "--wake_word_threshold" "${CONFIG_CUSTOM_WAKE_WORD_THRESHOLD}")
+            if(CONFIG_SR_MN_EN_MULTINET5_SINGLE_RECOGNITION_QUANT8)
+                set(PACKED_MULTINET "mn5q8_en")
+            elseif(CONFIG_SR_MN_EN_MULTINET5_SINGLE_RECOGNITION)
+                set(PACKED_MULTINET "mn5_en")
+            elseif(CONFIG_SR_MN_EN_MULTINET6_QUANT)
+                set(PACKED_MULTINET "mn6_en")
+            elseif(CONFIG_SR_MN_EN_MULTINET7_QUANT)
+                set(PACKED_MULTINET "mn7_en")
+            else()
+                set(PACKED_MULTINET "")
+            endif()
+            if(PACKED_MULTINET)
+                list(APPEND WAKENET_STAGING_CMDS
+                    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/${PACKED_MULTINET}" "${WAKENET_STAGING}/${PACKED_MULTINET}"
+                )
+            endif()
+            if(CONFIG_SR_MN_EN_MULTINET6_QUANT OR CONFIG_SR_MN_EN_MULTINET7_QUANT)
+                list(APPEND WAKENET_STAGING_CMDS
+                    COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/fst" "${WAKENET_STAGING}/fst"
+                )
+            endif()
             list(APPEND EAF_FILES "${MULTINET_COMMANDS_JSON}")
         endif()
     endif()
