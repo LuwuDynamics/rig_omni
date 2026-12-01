@@ -94,3 +94,16 @@ Una llamada nueva sustituye la velocidad y el plazo en el momento. El plazo ante
 DETENER es `self.dog.move` con `dog_vx` 0 y `dog_vyaw` 0. Vale cualquier `time`, incluido 0. `vx` y `vyaw` pasan a 0 en ese momento y el plazo anterior queda cancelado.
 
 `self.dog.Reset` no tiene argumentos. Antes de la pose de reset cancela el movimiento en curso. `vx` y `vyaw` pasan a 0 y no queda plazo pendiente. Después usa `Clear_State(2)` y espera 1000 ms. No espera el `time` de un `self.dog.move` anterior.
+
+## Puppy: self.screen.set_eye_color
+
+Tool MCP nueva, solo en la placa Puppy, registrada en `InitializeTools()` y fuera del grupo `user_only`.
+
+- Nombre: `self.screen.set_eye_color`.
+- Argumento: `color` (string, obligatorio). Forma exacta `#RRGGBB`: numeral y seis dígitos hexadecimales, mayúsculas o minúsculas.
+- Efecto: los ojos y la cara de EmoteDisplay se pintan con ese color sobre fondo negro `#000000`, con la misma paleta que `speaker` `bot`. El color queda hasta el próximo mensaje `speaker` válido, que aplica la paleta de su asistente, o hasta reiniciar.
+- Resultado exitoso: `true`.
+- Si `color` no tiene la forma `#RRGGBB`, o no viene, la tool falla con el mensaje `Invalid color` y la paleta no cambia.
+- La expresión no usa esta tool. Sigue el mensaje `{"session_id":"<uuid>","type":"llm","emotion":"<nombre>"}`.
+
+Ningún otro argumento ni valor forma parte de esta tool. El robot no usa LEDs ni el láser para este color.

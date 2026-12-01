@@ -13,6 +13,7 @@
 #include "board_config.h"
 
 #include "display/emote_display.h"
+#include "eye_color.h"
 
 #include <wifi_manager.h>
 #include <esp_log.h>
@@ -344,6 +345,21 @@ private:
 
     void InitializeTools() {
         auto& mcp_server = McpServer::GetInstance();
+
+        mcp_server.AddTool("self.screen.set_eye_color",
+            "Set the eye and face color on the round screen. color is #RRGGBB. The eyes use that color on black until the next valid speaker message.",
+            PropertyList({
+                Property("color", kPropertyTypeString),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                SpeakerFace face;
+                const std::string color = properties["color"].value<std::string>();
+                if (!ParseEyeColor(color.c_str(), &face)) {
+                    throw std::runtime_error("Invalid color");
+                }
+                display_->SetSpeakerFace(face);
+                return true;
+            });
 
         mcp_server.AddTool("self.dog.move",
             "机器狗移动(vx,vyaw,time),前后移动速度vx(前正后负,0停下)和转向速度vyaw(左转正值,右转负值,0停下),time为移动时间(毫秒),time=0时持续移动,否则移动time毫秒后停止,默认70%幅度",
