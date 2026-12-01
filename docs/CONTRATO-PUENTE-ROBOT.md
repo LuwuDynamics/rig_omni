@@ -76,3 +76,21 @@ Tipo `call`, campo `state` con exactamente `start` o `stop`:
 - Si el canal se cierra, la llamada termina en los dos lados.
 
 El firmware no manda mensajes nuevos para la llamada. El micrófono va en binario como hoy.
+
+## Puppy: self.dog.move y self.dog.Reset
+
+Estas tools ya existen en la placa Puppy. No agregan campos al WebSocket.
+
+`self.dog.move` tiene los argumentos `dog_vx`, `dog_vyaw` y `time`. `dog_vx` y `dog_vyaw` van de -100 a 100. `time` va de 0 a 10000 milisegundos. La tool responde `true` en cuanto fija la velocidad. No espera `time` milisegundos.
+
+La marcha usa `vx = 2.2 * dog_vx` truncado a entero y `vyaw = -2.8 * dog_vyaw` truncado a entero. `control_mode` queda en 0 y `motor_speed` queda en 0.
+
+Si `time` es mayor que 0 y `dog_vx` o `dog_vyaw` no es 0, el robot marcha con esa velocidad. Al cumplirse `time` milisegundos, `vx` y `vyaw` vuelven a 0.
+
+Si `time` es 0 y `dog_vx` o `dog_vyaw` no es 0, el robot sigue marchando hasta un DETENER, un `self.dog.Reset` o un `self.dog.move` nuevo.
+
+Una llamada nueva sustituye la velocidad y el plazo en el momento. El plazo anterior no vuelve a poner `vx` y `vyaw` en 0 ni pisa la velocidad nueva.
+
+DETENER es `self.dog.move` con `dog_vx` 0 y `dog_vyaw` 0. Vale cualquier `time`, incluido 0. `vx` y `vyaw` pasan a 0 en ese momento y el plazo anterior queda cancelado.
+
+`self.dog.Reset` no tiene argumentos. Antes de la pose de reset cancela el movimiento en curso. `vx` y `vyaw` pasan a 0 y no queda plazo pendiente. Después usa `Clear_State(2)` y espera 1000 ms. No espera el `time` de un `self.dog.move` anterior.

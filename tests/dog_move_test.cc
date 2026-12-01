@@ -71,6 +71,26 @@ void TestReplaceCancelsPreviousDeadline() {
     DogMoveCommand(0, 10.0f, 0.0f, 8000);
     DogMoveCommand(100, 7.0f, 3.0f, 0);
     Expect(Moving(DogMoveTick(8000), 7.0f, 3.0f), "move A does not cut a later hold");
+
+    float published_vx = 10.0f;
+    float published_vyaw = 1.0f;
+    DogMoveCommand(0, 10.0f, 1.0f, 100);
+    DogMoveSample expired = DogMoveTick(100);
+    Expect(Stopped(expired, true), "the first move expires");
+    DogMoveCommand(100, 7.0f, 3.0f, 0);
+    published_vx = 7.0f;
+    published_vyaw = 3.0f;
+    Expect(!DogMoveWriteStopIfCurrent(expired.epoch, &published_vx, &published_vyaw),
+           "a stale stop does not publish after a replacement");
+    Expect(published_vx == 7.0f && published_vyaw == 3.0f, "a stale stop leaves the replacement speed");
+
+    published_vx = 9.0f;
+    published_vyaw = 8.0f;
+    DogMoveCommand(0, 9.0f, 8.0f, 50);
+    DogMoveSample fresh = DogMoveTick(50);
+    Expect(DogMoveWriteStopIfCurrent(fresh.epoch, &published_vx, &published_vyaw),
+           "a fresh stop publishes zeros");
+    Expect(published_vx == 0.0f && published_vyaw == 0.0f, "a fresh stop zeros the published speed");
 }
 
 }  // namespace
