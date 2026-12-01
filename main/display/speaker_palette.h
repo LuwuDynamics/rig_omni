@@ -11,7 +11,7 @@ struct SpeakerFace {
 };
 
 inline bool ParseAccentColor(const char* accent, uint32_t* out) {
-    if (accent == nullptr || accent[0] != '#' || accent[7] != '\0') {
+    if (accent == nullptr || std::strlen(accent) != 7 || accent[0] != '#') {
         return false;
     }
     uint32_t value = 0;
@@ -121,8 +121,9 @@ inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace&
         if (t > denom) {
             t = denom;
         }
-        rgb = bright ? MixRgb(face.foreground, face.background, t, denom)
-                     : MixRgb(face.background, face.foreground, t, denom);
+        const int scale = denom * 2;
+        rgb = bright ? MixRgb(face.background, face.foreground, t + denom, scale)
+                     : MixRgb(face.background, face.foreground, t, scale);
     }
     return Rgb888ToPanel565(rgb);
 }

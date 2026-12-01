@@ -624,7 +624,7 @@ def read_custom_wake_word_from_sdkconfig(sdkconfig_path):
 def load_multinet_commands(path):
     """Load wake commands from a board JSON file.
 
-    Returns (language, commands). Each command has command, text, and action.
+    Returns (language, commands). Each command has command, text, action, and phonemes when present.
     """
     with io.open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -641,11 +641,15 @@ def load_multinet_commands(path):
         action = item["action"]
         if action != "wake":
             raise ValueError("multinet command action must be wake: %s" % text)
-        commands.append({
+        entry = {
             "command": command,
             "text": text,
             "action": action,
-        })
+        }
+        phonemes = item.get("phonemes")
+        if phonemes:
+            entry["phonemes"] = phonemes
+        commands.append(entry)
     return language, commands
 
 

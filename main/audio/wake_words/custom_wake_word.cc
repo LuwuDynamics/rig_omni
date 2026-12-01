@@ -70,8 +70,13 @@ void CustomWakeWord::ParseWakenetModelConfig() {
                     cJSON* command_name = cJSON_GetObjectItem(command, "command");
                     cJSON* text = cJSON_GetObjectItem(command, "text");
                     cJSON* action = cJSON_GetObjectItem(command, "action");
+                    cJSON* phonemes = cJSON_GetObjectItem(command, "phonemes");
                     if (cJSON_IsString(command_name) && cJSON_IsString(text) && cJSON_IsString(action)) {
-                        commands_.push_back({command_name->valuestring, text->valuestring, action->valuestring});
+                        std::string phoneme_string;
+                        if (cJSON_IsString(phonemes)) {
+                            phoneme_string = phonemes->valuestring;
+                        }
+                        commands_.push_back({command_name->valuestring, text->valuestring, action->valuestring, phoneme_string});
                         ESP_LOGI(TAG, "Command: %s, Text: %s, Action: %s", command_name->valuestring, text->valuestring, action->valuestring);
                     }
                 }
@@ -120,7 +125,16 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     multinet_->set_det_threshold(multinet_model_data_, threshold_);
     esp_mn_commands_clear();
     for (int i = 0; i < commands_.size(); i++) {
-        esp_mn_commands_add(i + 1, commands_[i].command.c_str());
+        esp_err_t err;
+        if (!commands_[i].phonemes.empty()) {
+            err = esp_mn_commands_phoneme_add(i + 1, commands_[i].command.c_str(), commands_[i].phonemes.c_str());
+        } else {
+            err = esp_mn_commands_add(i + 1, commands_[i].command.c_str());
+        }
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to add command %s", commands_[i].command.c_str());
+            return false;
+        }
     }
     esp_mn_commands_update();
     

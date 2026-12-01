@@ -406,6 +406,7 @@ void EmoteDisplay::SetSpeakerFace(const SpeakerFace& face)
 {
 #if CONFIG_BOARD_TYPE_PUPPY
     PublishSpeakerFace(face);
+    RefreshAll();
 #else
     (void)face;
 #endif

@@ -2,12 +2,14 @@
   "language": "en",
   "commands": [
     {
-      "command": "g r ow k iy",
+      "command": "groki",
+      "phonemes": "GRbKm",
       "text": "Groki",
       "action": "wake"
     },
     {
-      "command": "y eh m iy",
+      "command": "yemi",
+      "phonemes": "YfMm",
       "text": "Yemi",
       "action": "wake"
     }

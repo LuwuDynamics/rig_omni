@@ -14,6 +14,42 @@ static void Expect(bool ok, const char* name) {
     g_failures += 1;
 }
 
+static int MaxChannelGap(uint16_t panel_a, uint16_t panel_b) {
+    const uint16_t a = static_cast<uint16_t>((panel_a << 8) | (panel_a >> 8));
+    const uint16_t b = static_cast<uint16_t>((panel_b << 8) | (panel_b >> 8));
+    const int ar = ((a >> 11) & 0x1F) * 8;
+    const int ag = ((a >> 5) & 0x3F) * 4;
+    const int ab = (a & 0x1F) * 8;
+    const int br = ((b >> 11) & 0x1F) * 8;
+    const int bg = ((b >> 5) & 0x3F) * 4;
+    const int bb = (b & 0x1F) * 8;
+    int dr = ar - br;
+    int dg = ag - bg;
+    int db = ab - bb;
+    if (dr < 0) {
+        dr = -dr;
+    }
+    if (dg < 0) {
+        dg = -dg;
+    }
+    if (db < 0) {
+        db = -db;
+    }
+    int gap = dr;
+    if (dg > gap) {
+        gap = dg;
+    }
+    if (db > gap) {
+        gap = db;
+    }
+    return gap;
+}
+
+static int PanelRed(uint16_t panel) {
+    const uint16_t color = static_cast<uint16_t>((panel << 8) | (panel >> 8));
+    return ((color >> 11) & 0x1F) * 8;
+}
+
 static SpeakerFace KeepPrevious(const SpeakerFace& current, const char* speaker, const char* accent) {
     SpeakerFace next;
     if (!ParseSpeakerMessage(speaker, accent, &next)) {
@@ -56,6 +92,7 @@ int main() {
            "bot lowercase accent");
     Expect(!ParseSpeakerMessage("bot", nullptr, &bot), "bot without accent");
     Expect(!ParseSpeakerMessage("bot", "00FF00", &bot), "bot accent missing hash");
+    Expect(!ParseSpeakerMessage("bot", "#", &bot), "bot accent hash only");
     Expect(!ParseSpeakerMessage("bot", "#00FF0", &bot), "bot accent short");
     Expect(!ParseSpeakerMessage("bot", "#00FF00GG", &bot), "bot accent long");
     Expect(!ParseSpeakerMessage("Grok", nullptr, &grok), "speaker case");
@@ -80,6 +117,13 @@ int main() {
     const uint16_t gemini_bottom = RecolorPixel(black, 239, 240, gemini);
     Expect(grok_bg != grok_fg, "grok two colors");
     Expect(gemini_top != gemini_bottom, "gemini gradient");
+    const int gemini_rows[] = {0, 90, 119, 239};
+    for (int y : gemini_rows) {
+        const uint16_t eye = RecolorPixel(white, y, 240, gemini);
+        const uint16_t ground = RecolorPixel(black, y, 240, gemini);
+        Expect(MaxChannelGap(eye, ground) >= 48, "gemini eye stands off background");
+        Expect(PanelRed(eye) > PanelRed(ground), "gemini eye stays pinker than background");
+    }
     Expect(nemo_fg != nemo_bg, "nemo inverted eyes");
     Expect(grok_bg != claude_bg && grok_bg != nemo_bg && claude_bg != nemo_bg, "backgrounds differ");
     Expect(linxis_fg != bot_fg && linxis_fg != grok_fg, "foregrounds differ");
