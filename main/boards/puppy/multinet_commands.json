@@ -1,0 +1,17 @@
+{
+  "language": "en",
+  "commands": [
+    {
+      "command": "groki",
+      "phonemes": "GRbKm",
+      "text": "Groki",
+      "action": "wake"
+    },
+    {
+      "command": "yemi",
+      "phonemes": "YfMm",
+      "text": "Yemi",
+      "action": "wake"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "listen_detect.h"
 
 #include <esp_log.h>
 
@@ -49,9 +50,7 @@ void Protocol::SendAbortSpeaking(AbortReason reason) {
 }
 
 void Protocol::SendWakeWordDetected(const std::string& wake_word) {
-    std::string json = "{\"session_id\":\"" + session_id_ + 
-                      "\",\"type\":\"listen\",\"state\":\"detect\",\"text\":\"" + wake_word + "\"}";
-    SendText(json);
+    SendText(ListenDetectMessage(session_id_, wake_word));
 }
 
 void Protocol::SendStartListening(ListeningMode mode) {
