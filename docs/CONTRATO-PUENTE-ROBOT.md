@@ -47,3 +47,32 @@ Ningún otro campo forma parte del contrato. El puente no manda los hex de las p
 - `linxis-jr`: ámbar `#F5A623` sobre negro `#000000`.
 
 El robot no tiene LEDs RGB. El láser solo prende y apaga. Ni el láser ni un LED se usan para este color.
+
+## Sesión permanente y llamada
+
+No se reutilizan `tts`, `stt`, `llm`, `mcp`, `system`, `alert`, `custom` ni `speaker` para la llamada ni para el keepalive. El audio sigue el encuadre binario y los `audio_params` que ya existen (Opus, 16 kHz, mono, 60 ms; versiones 1, 2 y 3): un paquete Opus de 60 ms por mensaje binario.
+
+Con red y en estado Idle, el firmware abre el WebSocket al puente con el `OpenAudioChannel` que ya existe (mismas cabeceras y mismo `hello`) y lo mantiene abierto en Idle. Si el canal se cierra o falla estando en Idle, reintenta con espera creciente de 5 s hasta un máximo de 60 s. En Idle con el canal abierto el firmware no envía audio del micrófono. La palabra de activación sigue funcionando como hoy y usa el canal ya abierto.
+
+Mientras la sesión está abierta, el puente envía cada 30 s:
+
+```
+{"session_id":"<session_id>","type":"keepalive"}
+```
+
+El firmware lo acepta sin advertencia, no cambia el estado ni la pantalla, y solo cuenta como dato entrante (el tope de 120 s sin datos de `Protocol::IsTimeout` no se alcanza).
+
+Tipo `call`, campo `state` con exactamente `start` o `stop`:
+
+```
+{"session_id":"<session_id>","type":"call","state":"start"}
+{"session_id":"<session_id>","type":"call","state":"stop"}
+```
+
+- `start`: si el firmware está en Idle o Listening, entra en llamada: modo de escucha `auto` (`kListeningModeAutoStop`), estado Listening y envío del micrófono como Opus por el canal (el `{"session_id":"…","type":"listen","state":"start","mode":"auto"}` que ya manda `Protocol::SendStartListening` sigue igual). En Speaking, lo aplica al terminar de hablar.
+- Durante la llamada, la voz de Carlos llega con los mensajes `tts` que ya existen: `{"session_id":"…","type":"tts","state":"start"}`, los paquetes Opus, y `{"session_id":"…","type":"tts","state":"stop"}`. Al `stop` el firmware vuelve a Listening (sigue en llamada). Es por turnos: no hay cancelación de eco en este corte.
+- `stop`: el firmware sale de la llamada, deja de enviar micrófono y vuelve a Idle sin cerrar el canal.
+- Un `call` con `state` distinto de `start` o `stop`, o sin `state`, se ignora.
+- Si el canal se cierra, la llamada termina en los dos lados.
+
+El firmware no manda mensajes nuevos para la llamada. El micrófono va en binario como hoy.
