@@ -47,3 +47,50 @@ Ningún otro campo forma parte del contrato. El puente no manda los hex de las p
 - `linxis-jr`: ámbar `#F5A623` sobre negro `#000000`.
 
 El robot no tiene LEDs RGB. El láser solo prende y apaga. Ni el láser ni un LED se usan para este color.
+
+## Sesión permanente y llamada
+
+No se reutilizan `tts`, `stt`, `llm`, `mcp`, `system`, `alert`, `custom` ni `speaker` para la llamada ni para el keepalive. El audio sigue el encuadre binario y los `audio_params` que ya existen (Opus, 16 kHz, mono, 60 ms; versiones 1, 2 y 3): un paquete Opus de 60 ms por mensaje binario.
+
+Con red y en estado Idle, el firmware abre el WebSocket al puente con el `OpenAudioChannel` que ya existe (mismas cabeceras y mismo `hello`) y lo mantiene abierto en Idle. Si el canal se cierra o falla estando en Idle, reintenta con espera creciente de 5 s hasta un máximo de 60 s. En Idle con el canal abierto el firmware no envía audio del micrófono. La palabra de activación sigue funcionando como hoy y usa el canal ya abierto.
+
+Mientras la sesión está abierta, el puente envía cada 30 s:
+
+```
+{"session_id":"<session_id>","type":"keepalive"}
+```
+
+El firmware lo acepta sin advertencia, no cambia el estado ni la pantalla, y solo cuenta como dato entrante (el tope de 120 s sin datos de `Protocol::IsTimeout` no se alcanza).
+
+Tipo `call`, campo `state` con exactamente `start` o `stop`:
+
+```
+{"session_id":"<session_id>","type":"call","state":"start"}
+{"session_id":"<session_id>","type":"call","state":"stop"}
+```
+
+- `start`: si el firmware está en Idle o Listening, entra en llamada: modo de escucha `auto` (`kListeningModeAutoStop`), estado Listening y envío del micrófono como Opus por el canal (el `{"session_id":"…","type":"listen","state":"start","mode":"auto"}` que ya manda `Protocol::SendStartListening` sigue igual). En Speaking, lo aplica al terminar de hablar.
+- Durante la llamada, la voz de Carlos llega con los mensajes `tts` que ya existen: `{"session_id":"…","type":"tts","state":"start"}`, los paquetes Opus, y `{"session_id":"…","type":"tts","state":"stop"}`. Al `stop` el firmware vuelve a Listening (sigue en llamada). Es por turnos: no hay cancelación de eco en este corte.
+- `stop`: el firmware sale de la llamada, deja de enviar micrófono y vuelve a Idle sin cerrar el canal.
+- Un `call` con `state` distinto de `start` o `stop`, o sin `state`, se ignora.
+- Si el canal se cierra, la llamada termina en los dos lados.
+
+El firmware no manda mensajes nuevos para la llamada. El micrófono va en binario como hoy.
+
+## Puppy: self.dog.move y self.dog.Reset
+
+Estas tools ya existen en la placa Puppy. No agregan campos al WebSocket.
+
+`self.dog.move` tiene los argumentos `dog_vx`, `dog_vyaw` y `time`. `dog_vx` y `dog_vyaw` van de -100 a 100. `time` va de 0 a 10000 milisegundos. La tool responde `true` en cuanto fija la velocidad. No espera `time` milisegundos.
+
+La marcha usa `vx = 2.2 * dog_vx` truncado a entero y `vyaw = -2.8 * dog_vyaw` truncado a entero. `control_mode` queda en 0 y `motor_speed` queda en 0.
+
+Si `time` es mayor que 0 y `dog_vx` o `dog_vyaw` no es 0, el robot marcha con esa velocidad. Al cumplirse `time` milisegundos, `vx` y `vyaw` vuelven a 0.
+
+Si `time` es 0 y `dog_vx` o `dog_vyaw` no es 0, el robot sigue marchando hasta un DETENER, un `self.dog.Reset` o un `self.dog.move` nuevo.
+
+Una llamada nueva sustituye la velocidad y el plazo en el momento. El plazo anterior no vuelve a poner `vx` y `vyaw` en 0 ni pisa la velocidad nueva.
+
+DETENER es `self.dog.move` con `dog_vx` 0 y `dog_vyaw` 0. Vale cualquier `time`, incluido 0. `vx` y `vyaw` pasan a 0 en ese momento y el plazo anterior queda cancelado.
+
+`self.dog.Reset` no tiene argumentos. Antes de la pose de reset cancela el movimiento en curso. `vx` y `vyaw` pasan a 0 y no queda plazo pendiente. Después usa `Clear_State(2)` y espera 1000 ms. No espera el `time` de un `self.dog.move` anterior.

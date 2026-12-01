@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "protocol.h"
+#include "call_message.h"
 #include "ota.h"
 #include "audio_service.h"
 #include "device_state.h"
@@ -152,6 +153,14 @@ private:
     bool aborted_ = false;
     bool assets_version_checked_ = false;
     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
+    bool network_up_ = false;
+    bool idle_websocket_ = false;
+    bool remote_call_ = false;
+    bool opening_idle_session_ = false;
+    int session_retry_seconds_ = 5;
+    int session_retry_wait_ = 0;
+    int session_stable_ticks_ = 0;
+    bool session_was_open_ = false;
     int clock_ticks_ = 0;
     TaskHandle_t activation_task_handle_ = nullptr;
 
@@ -167,6 +176,11 @@ private:
     void HandleWakeWordDetectedEvent();
     void ContinueOpenAudioChannel(ListeningMode mode);
     void ContinueWakeWordInvoke(const std::string& wake_word);
+    void MaintainIdleSession();
+    void ArmSessionRetry();
+    void BeginCallListening();
+    void ApplyBridgeControl(BridgeControl control);
+    void HandleAudioChannelClosed();
 
     // Activation task (runs in background)
     void ActivationTask();

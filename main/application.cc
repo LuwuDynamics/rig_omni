@@ -232,6 +232,7 @@ void Application::Run() {
         auto bits = xEventGroupWaitBits(event_group_, ALL_EVENTS, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (bits & MAIN_EVENT_ERROR) {
+            remote_call_ = false;
             SetDeviceState(kDeviceStateIdle);
             Alert(Lang::Strings::ERROR(), last_error_message_.c_str(), "circle_xmark", BOARD_SOUND(EXCLAMATION, EXCLAMATION));
         }
@@ -301,12 +302,15 @@ void Application::Run() {
             if (clock_ticks_ % 10 == 0) {
                 SystemInfo::PrintHeapStats();
             }
+            MaintainIdleSession();
         }
     }
 }
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
+    network_up_ = true;
+    session_retry_wait_ = 0;
     auto state = GetDeviceState();
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
@@ -331,9 +335,11 @@ void Application::HandleNetworkConnectedEvent() {
 }
 
 void Application::HandleNetworkDisconnectedEvent() {
-    // Close current conversation when network disconnected
+    network_up_ = false;
     auto state = GetDeviceState();
-    if (state == kDeviceStateConnecting || state == kDeviceStateListening || state == kDeviceStateSpeaking) {
+    if (protocol_ && (state == kDeviceStateConnecting || state == kDeviceStateListening ||
+                      state == kDeviceStateSpeaking ||
+                      (state == kDeviceStateIdle && protocol_->IsAudioChannelOpened()))) {
         ESP_LOGI(TAG, "Closing audio channel due to network disconnection");
         protocol_->CloseAudioChannel();
     }
@@ -539,6 +545,9 @@ void Application::InitializeProtocol() {
     protocol_input.config_websocket_url = CONFIG_WEBSOCKET_URL;
     if (ChooseBootProtocol(protocol_input) == BootProtocol::kWebsocket) {
         protocol_ = std::make_unique<WebsocketProtocol>();
+#if CONFIG_BOARD_TYPE_PUPPY
+        idle_websocket_ = true;
+#endif
     } else {
         if (!protocol_input.ota_has_mqtt) {
             ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
@@ -551,6 +560,10 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnNetworkError([this](const std::string& message) {
+        if (opening_idle_session_) {
+            ESP_LOGW(TAG, "Idle session open failed: %s", message.c_str());
+            return;
+        }
         last_error_message_ = message;
         xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
     });
@@ -572,9 +585,7 @@ void Application::InitializeProtocol() {
     protocol_->OnAudioChannelClosed([this, &board]() {
         board.SetPowerSaveLevel(GetUserPowerSaveLevel());
         Schedule([this]() {
-            auto display = Board::GetInstance().GetDisplay();
-            display->SetChatMessage("system", "");
-            SetDeviceState(kDeviceStateIdle);
+            HandleAudioChannelClosed();
         });
     });
     
@@ -594,6 +605,9 @@ void Application::InitializeProtocol() {
                         // 机器说完话，播放结束音效（打断模式下不播放，避免干扰）
                         if (GetAecMode() == kAecOff) {
                             audio_service_.PlaySound(BOARD_SOUND(OVER, OVER));
+                        }
+                        if (remote_call_) {
+                            listening_mode_ = kListeningModeAutoStop;
                         }
                         if (listening_mode_ == kListeningModeManualStop) {
                             SetDeviceState(kDeviceStateIdle);
@@ -689,6 +703,24 @@ void Application::InitializeProtocol() {
             } else {
                 ESP_LOGW(TAG, "Invalid custom message format: missing payload");
             }
+#endif
+        } else if (strcmp(type->valuestring, "keepalive") == 0 || strcmp(type->valuestring, "call") == 0) {
+#if CONFIG_BOARD_TYPE_PUPPY
+            const char* state_text = nullptr;
+            if (strcmp(type->valuestring, "call") == 0) {
+                auto state = cJSON_GetObjectItem(root, "state");
+                if (cJSON_IsString(state)) {
+                    state_text = state->valuestring;
+                }
+            }
+            auto control = ClassifyBridgeControl(type->valuestring, state_text);
+            if (control == BridgeControl::kCallStart || control == BridgeControl::kCallStop) {
+                Schedule([this, control]() {
+                    ApplyBridgeControl(control);
+                });
+            }
+#else
+            ESP_LOGW(TAG, "Unknown message type: %s", type->valuestring);
 #endif
         } else {
             ESP_LOGW(TAG, "Unknown message type: %s", type->valuestring);
@@ -868,16 +900,16 @@ void Application::HandleWakeWordDetectedEvent() {
 }
 
 void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
-    // Check state again in case it was changed during scheduling
-    if (GetDeviceState() != kDeviceStateConnecting) {
-        return;
-    }
-
-    if (!protocol_->IsAudioChannelOpened()) {
-        if (!protocol_->OpenAudioChannel()) {
-            audio_service_.EnableWakeWordDetection(true);
-            return;
+    auto state = GetDeviceState();
+    if (state == kDeviceStateConnecting) {
+        if (!protocol_->IsAudioChannelOpened()) {
+            if (!protocol_->OpenAudioChannel()) {
+                audio_service_.EnableWakeWordDetection(true);
+                return;
+            }
         }
+    } else if (!(state == kDeviceStateIdle && protocol_->IsAudioChannelOpened())) {
+        return;
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
@@ -1199,4 +1231,131 @@ void Application::ResetProtocolSync() {
         protocol_->CloseAudioChannel();
     }
     protocol_.reset();
+}
+
+void Application::ArmSessionRetry() {
+    if (session_retry_seconds_ < 5) {
+        session_retry_seconds_ = 5;
+    }
+    session_retry_wait_ = session_retry_seconds_;
+    if (session_retry_seconds_ < 60) {
+        session_retry_seconds_ *= 2;
+        if (session_retry_seconds_ > 60) {
+            session_retry_seconds_ = 60;
+        }
+    }
+}
+
+void Application::MaintainIdleSession() {
+    if (!idle_websocket_ || !protocol_ || !network_up_) {
+        return;
+    }
+    auto state = GetDeviceState();
+    if (state != kDeviceStateIdle && state != kDeviceStateListening && state != kDeviceStateSpeaking) {
+        return;
+    }
+    if (protocol_->IsAudioChannelOpened()) {
+        session_was_open_ = true;
+        if (session_stable_ticks_ < 60) {
+            session_stable_ticks_++;
+        }
+        if (session_stable_ticks_ >= 60) {
+            session_retry_seconds_ = 5;
+        }
+        return;
+    }
+    session_stable_ticks_ = 0;
+    if (session_was_open_ || state != kDeviceStateIdle) {
+        session_was_open_ = false;
+        remote_call_ = false;
+        if (state != kDeviceStateIdle) {
+            protocol_->CloseAudioChannel();
+            SetDeviceState(kDeviceStateIdle);
+        }
+        if (session_retry_wait_ == 0) {
+            ArmSessionRetry();
+        }
+        return;
+    }
+    if (session_retry_wait_ > 0) {
+        session_retry_wait_--;
+        if (session_retry_wait_ > 0) {
+            return;
+        }
+    }
+    opening_idle_session_ = true;
+    bool opened = protocol_->OpenAudioChannel();
+    opening_idle_session_ = false;
+    if (!opened) {
+        ArmSessionRetry();
+        return;
+    }
+    session_was_open_ = true;
+    session_retry_wait_ = 0;
+    session_stable_ticks_ = 0;
+}
+
+void Application::BeginCallListening() {
+    listening_mode_ = kListeningModeAutoStop;
+    if (!protocol_ || !protocol_->IsAudioChannelOpened()) {
+        return;
+    }
+    if (GetDeviceState() == kDeviceStateListening) {
+        protocol_->SendStartListening(kListeningModeAutoStop);
+        if (!audio_service_.IsAudioProcessorRunning()) {
+            audio_service_.EnableVoiceProcessing(true);
+        }
+        return;
+    }
+    if (GetDeviceState() == kDeviceStateIdle) {
+        SetListeningMode(kListeningModeAutoStop);
+    }
+}
+
+void Application::ApplyBridgeControl(BridgeControl control) {
+    if (!protocol_) {
+        return;
+    }
+    auto state = GetDeviceState();
+    if (control == BridgeControl::kCallStop) {
+        remote_call_ = false;
+        if (state == kDeviceStateListening) {
+            protocol_->SendStopListening();
+            SetDeviceState(kDeviceStateIdle);
+        } else if (state == kDeviceStateSpeaking) {
+            SetDeviceState(kDeviceStateIdle);
+        }
+        return;
+    }
+    if (control != BridgeControl::kCallStart) {
+        return;
+    }
+    if (!protocol_->IsAudioChannelOpened()) {
+        return;
+    }
+    if (state != kDeviceStateIdle && state != kDeviceStateListening && state != kDeviceStateSpeaking) {
+        return;
+    }
+    remote_call_ = true;
+    listening_mode_ = kListeningModeAutoStop;
+    if (state == kDeviceStateSpeaking) {
+        if (audio_service_.IsAudioProcessorRunning()) {
+            audio_service_.EnableVoiceProcessing(false);
+        }
+        return;
+    }
+    BeginCallListening();
+}
+
+void Application::HandleAudioChannelClosed() {
+    if (protocol_ && protocol_->IsAudioChannelOpened()) {
+        return;
+    }
+    remote_call_ = false;
+    auto display = Board::GetInstance().GetDisplay();
+    display->SetChatMessage("system", "");
+    SetDeviceState(kDeviceStateIdle);
+    if (idle_websocket_ && session_retry_wait_ == 0) {
+        ArmSessionRetry();
+    }
 }

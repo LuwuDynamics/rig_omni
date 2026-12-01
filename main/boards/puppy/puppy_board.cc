@@ -29,6 +29,9 @@
 #include "robot.h"
 #include "robot_action.h"
 #include "imu.h"
+#include "dog_move.h"
+
+#include <esp_timer.h>
 
 #define TAG "PUPPY"
 
@@ -283,14 +286,11 @@ private:
         ESP_LOGI(TAG, "SetDogSpeed: vx=%d, vyaw=%d, time=%d", dog_vx, dog_vyaw, time);
         control_mode = 0;
         motor_speed = 0;
-        vx = int(2.2 * dog_vx);
+        int64_t now_ms = esp_timer_get_time() / 1000;
         // 底层正 vyaw 实际驱动右转，而工具约定“左转正值”，故取反使转向方向与描述一致（仅影响语音/LLM 路径，不影响蓝牙）
-        vyaw = int(-2.8 * dog_vyaw);
-        if (time > 0) {
-            vTaskDelay(pdMS_TO_TICKS(time));
-        }
-        vx = 0.0;
-        vyaw = 0.0;
+        DogMoveSample sample = DogMoveCommand(now_ms, int(2.2 * dog_vx), int(-2.8 * dog_vyaw), time);
+        vx = sample.vx;
+        vyaw = sample.vyaw;
         ESP_LOGI(TAG, "SetDogSpeed: done");
     }
 
@@ -500,6 +500,7 @@ private:
             "执行复位动作 / Reset to standing",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
+                DogMoveCancel();
                 Clear_State(2);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
@@ -621,6 +622,10 @@ public:
         xTaskCreatePinnedToCore([](void* arg) {
             (void)arg;
             while (true) {
+                DogMoveSample sample = DogMoveTick(esp_timer_get_time() / 1000);
+                if (sample.write_stop) {
+                    DogMoveWriteStopIfCurrent(sample.epoch, &vx, &vyaw);
+                }
                 robot_control();
                 vTaskDelay(pdMS_TO_TICKS(ROBOT_TASK_INTERVAL_MS));
             }
