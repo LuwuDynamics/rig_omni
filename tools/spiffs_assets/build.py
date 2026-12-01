@@ -285,7 +285,7 @@ def process_board_collection(target_board_dir, res_path, assets_dir):
     
     return emoji_collection, icon_collection, layout_json
 
-def generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_collection, layout_json):
+def generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_collection, layout_json, multinet_model=None):
     """Generate index.json file"""
     index_data = {
         "version": 1
@@ -305,6 +305,9 @@ def generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_
     
     if layout_json:
         index_data["layout"] = layout_json
+
+    if multinet_model:
+        index_data["multinet_model"] = multinet_model
     
     # Write index.json
     index_path = os.path.join(assets_dir, "index.json")
@@ -349,6 +352,7 @@ def generate_config_json(build_dir, assets_dir, assets_size):
 def main():
     parser = argparse.ArgumentParser(description='Build the spiffs assets partition')
     parser.add_argument('--wakenet_model', help='Path to wakenet model directory')
+    parser.add_argument('--multinet_commands', help='JSON file with multinet wake commands')
     parser.add_argument('--text_font', help='Path to text font file')
     parser.add_argument('--emoji_collection', help='Path to emoji collection directory')
 
@@ -389,8 +393,17 @@ def main():
         icon_collection = []
         layout_json = []
     
+    multinet_model = None
+    if args.multinet_commands:
+        tools_dir = os.path.dirname(script_dir)
+        sys.path.insert(0, tools_dir)
+        from build_default_assets import load_multinet_commands, make_multinet_model_info
+        language, commands = load_multinet_commands(args.multinet_commands)
+        multinet_model = make_multinet_model_info(language, commands)
+        print("  multinet commands: %s" % ", ".join(item["text"] for item in commands))
+
     # Generate index.json
-    generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_collection, layout_json)
+    generate_index_json(assets_dir, srmodels, text_font, emoji_collection, icon_collection, layout_json, multinet_model)
     
     # Generate config.json
     config_path = generate_config_json(build_dir, assets_dir, args.assets_size)

@@ -621,6 +621,43 @@ def read_custom_wake_word_from_sdkconfig(sdkconfig_path):
     return None
 
 
+def load_multinet_commands(path):
+    """Load wake commands from a board JSON file.
+
+    Returns (language, commands). Each command has command, text, and action.
+    """
+    with io.open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        language = "en"
+        raw_commands = data
+    else:
+        language = data.get("language", "en")
+        raw_commands = data["commands"]
+    commands = []
+    for item in raw_commands:
+        command = item["command"]
+        text = item["text"]
+        action = item["action"]
+        if action != "wake":
+            raise ValueError("multinet command action must be wake: %s" % text)
+        commands.append({
+            "command": command,
+            "text": text,
+            "action": action,
+        })
+    return language, commands
+
+
+def make_multinet_model_info(language, commands, threshold=0.2, duration=3000):
+    return {
+        "language": language,
+        "duration": duration,
+        "threshold": threshold,
+        "commands": commands,
+    }
+
+
 def get_language_from_multinet_models(multinet_models):
     """
     Determine language from multinet model names
@@ -817,6 +854,7 @@ def main():
     parser.add_argument('--esp_sr_model_path', help='Path to ESP-SR model directory')
     parser.add_argument('--xiaozhi_fonts_path', help='Path to xiaozhi-fonts component directory')
     parser.add_argument('--extra_files', help='Path to extra files directory to be included in assets')
+    parser.add_argument('--multinet_commands', help='JSON file with multinet wake commands')
     
     args = parser.parse_args()
     
@@ -889,23 +927,22 @@ def main():
     custom_wake_word_config = read_custom_wake_word_from_sdkconfig(args.sdkconfig)
     multinet_model_info = None
     
-    if custom_wake_word_config and multinet_model_paths:
-        # Determine language from multinet models
+    if multinet_model_paths and args.multinet_commands:
+        language, commands = load_multinet_commands(args.multinet_commands)
+        threshold = custom_wake_word_config['threshold'] if custom_wake_word_config else 0.2
+        multinet_model_info = make_multinet_model_info(language, commands, threshold)
+        print(f"  multinet commands: {', '.join(item['text'] for item in commands)}")
+        print(f"  wake word language: {language}")
+        print(f"  wake word threshold: {threshold}")
+    elif custom_wake_word_config and multinet_model_paths:
         language = get_language_from_multinet_models(multinet_model_names)
-        
-        # Build multinet_model info structure
-        multinet_model_info = {
-            "language": language,
-            "duration": 3000,  # Default duration in ms
-            "threshold": custom_wake_word_config['threshold'],
-            "commands": [
-                {
-                    "command": custom_wake_word_config['wake_word'],
-                    "text": custom_wake_word_config['display'],
-                    "action": "wake"
-                }
-            ]
-        }
+        multinet_model_info = make_multinet_model_info(language, [
+            {
+                "command": custom_wake_word_config['wake_word'],
+                "text": custom_wake_word_config['display'],
+                "action": "wake"
+            }
+        ], custom_wake_word_config['threshold'])
         print(f"  custom wake word: {custom_wake_word_config['wake_word']} ({custom_wake_word_config['display']})")
         print(f"  wake word language: {language}")
         print(f"  wake word threshold: {custom_wake_word_config['threshold']}")

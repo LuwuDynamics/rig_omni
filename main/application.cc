@@ -10,6 +10,7 @@
 #include "assets.h"
 #include "settings.h"
 #include "ota_policy.h"
+#include "speaker_palette.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -660,6 +661,22 @@ void Application::InitializeProtocol() {
                 Alert(status->valuestring, message->valuestring, emotion->valuestring, BOARD_SOUND(VIBRATION, VIBRATION));
             } else {
                 ESP_LOGW(TAG, "Alert command requires status, message and emotion");
+            }
+        } else if (strcmp(type->valuestring, "speaker") == 0) {
+            auto speaker = cJSON_GetObjectItem(root, "speaker");
+            if (!cJSON_IsString(speaker)) {
+                ESP_LOGW(TAG, "speaker message missing speaker");
+            } else {
+                auto accent_item = cJSON_GetObjectItem(root, "accent");
+                const char* accent = cJSON_IsString(accent_item) ? accent_item->valuestring : nullptr;
+                SpeakerFace face;
+                if (ParseSpeakerMessage(speaker->valuestring, accent, &face)) {
+                    Schedule([display, face]() {
+                        display->SetSpeakerFace(face);
+                    });
+                } else {
+                    ESP_LOGW(TAG, "ignored speaker message");
+                }
             }
 #if CONFIG_RECEIVE_CUSTOM_MESSAGE
         } else if (strcmp(type->valuestring, "custom") == 0) {

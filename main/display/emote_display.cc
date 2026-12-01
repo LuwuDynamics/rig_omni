@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <tuple>
 #include <algorithm>
+#include <atomic>
 #include <cinttypes>
 
 // Standard C headers
@@ -29,6 +30,7 @@
 #include "board.h"
 #include "gfx.h"
 #include "expression_emote.h"
+#include "speaker_palette.h"
 
 
 namespace emote {
@@ -68,16 +70,48 @@ static bool OnFlushIoReady(const esp_lcd_panel_io_handle_t panel_io,
 static uint16_t* s_flush_bounce[2] = {};
 static uint8_t s_flush_bounce_idx = 0;
 static size_t s_flush_bounce_size = 0;
+static int s_panel_height = 0;
+static SpeakerFace s_speaker_faces[2] = {};
+static std::atomic<int> s_speaker_face_published{0};
+
+static void PublishSpeakerFace(const SpeakerFace& face) {
+    const int next = s_speaker_face_published.load(std::memory_order_relaxed) ^ 1;
+    s_speaker_faces[next] = face;
+    s_speaker_face_published.store(next, std::memory_order_release);
+}
+
+static SpeakerFace LoadSpeakerFace() {
+    const int current = s_speaker_face_published.load(std::memory_order_acquire);
+    return s_speaker_faces[current];
+}
+
+static void RecolorFlush(uint16_t* pixels, int width, int rows, int y_start) {
+    const SpeakerFace face = LoadSpeakerFace();
+    if (!face.active || s_panel_height <= 0 || width <= 0 || rows <= 0) {
+        return;
+    }
+    for (int row = 0; row < rows; ++row) {
+        uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
+        const int y = y_start + row;
+        for (int x = 0; x < width; ++x) {
+            line[x] = RecolorPixel(line[x], y, s_panel_height, face);
+        }
+    }
+}
 
 static void OnFlushCallback(int x_start, int y_start, int x_end, int y_end, const void* data, emote_handle_t handle)
 {
     esp_lcd_panel_handle_t panel = (esp_lcd_panel_handle_t)emote_get_user_data(handle);
     if (panel != nullptr) {
-        const size_t len = static_cast<size_t>(x_end - x_start) * (y_end - y_start) * sizeof(uint16_t);
+        const int rows = y_end - y_start;
+        const size_t len = static_cast<size_t>(x_end - x_start) * static_cast<size_t>(rows) * sizeof(uint16_t);
         const void* src = data;
         if (len <= s_flush_bounce_size && s_flush_bounce[0] != nullptr && s_flush_bounce[1] != nullptr) {
-            memcpy(s_flush_bounce[s_flush_bounce_idx], data, len);
-            src = s_flush_bounce[s_flush_bounce_idx];
+            uint16_t* pixels = s_flush_bounce[s_flush_bounce_idx];
+            memcpy(pixels, data, len);
+            const int width = rows > 0 ? static_cast<int>(len / (sizeof(uint16_t) * static_cast<size_t>(rows))) : 0;
+            RecolorFlush(pixels, width, rows, y_start);
+            src = pixels;
             s_flush_bounce_idx ^= 1;
         }
         // 刷屏失败（多为内部内存紧张导致 DMA 副本分配失败）不中断渲染流程：
@@ -155,6 +189,7 @@ static emote_handle_t InitializeEmote(const esp_lcd_panel_handle_t panel, const 
         .user_data = (void*)panel,
     };
 
+    s_panel_height = height;
     emote_handle_t emote_handle = emote_init(&emote_cfg);
     if (!emote_handle) {
         ESP_LOGE(TAG, "Failed to initialize emote");
@@ -365,6 +400,15 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
 void EmoteDisplay::SetTheme(Theme* const theme)
 {
     ESP_LOGI(TAG, "SetTheme: %p", theme);
+}
+
+void EmoteDisplay::SetSpeakerFace(const SpeakerFace& face)
+{
+#if CONFIG_BOARD_TYPE_PUPPY
+    PublishSpeakerFace(face);
+#else
+    (void)face;
+#endif
 }
 
 bool EmoteDisplay::Lock(const int timeout_ms)

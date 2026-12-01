@@ -387,6 +387,15 @@ function(build_board_custom_assets assets_partition_size)
             message(STATUS "Including Hey Kira wake word model in staging")
         endif()
         list(APPEND BUILD_ARGS "--wakenet_model" "${WAKENET_STAGING}")
+        set(MULTINET_COMMANDS_JSON "${CMAKE_CURRENT_SOURCE_DIR}/boards/${BOARD_DIR}/multinet_commands.json")
+        if(EXISTS "${MULTINET_COMMANDS_JSON}" AND CONFIG_USE_CUSTOM_WAKE_WORD)
+            list(APPEND BUILD_ARGS "--multinet_commands" "${MULTINET_COMMANDS_JSON}")
+            list(APPEND WAKENET_STAGING_CMDS
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/mn7_en" "${WAKENET_STAGING}/mn7_en"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESP_SR_MODEL_PATH}/multinet_model/fst" "${WAKENET_STAGING}/fst"
+            )
+            list(APPEND EAF_FILES "${MULTINET_COMMANDS_JSON}")
+        endif()
     endif()
     
     # Create custom command to build board assets
@@ -452,14 +461,19 @@ function(build_default_assets_bin)
     
     list(APPEND BUILD_ARGS "--esp_sr_model_path" "${ESP_SR_MODEL_PATH}")
     list(APPEND BUILD_ARGS "--xiaozhi_fonts_path" "${EMOTE_ASSETS_COMPONENT_PATH}")
+    set(MULTINET_COMMANDS_JSON "${CMAKE_CURRENT_SOURCE_DIR}/boards/${BOARD_DIR}/multinet_commands.json")
+    set(DEFAULT_ASSET_DEPS ${SDKCONFIG} ${PROJECT_DIR}/tools/build_default_assets.py)
+    if(EXISTS "${MULTINET_COMMANDS_JSON}")
+        list(APPEND BUILD_ARGS "--multinet_commands" "${MULTINET_COMMANDS_JSON}")
+        list(APPEND DEFAULT_ASSET_DEPS "${MULTINET_COMMANDS_JSON}")
+    endif()
     
     # Create custom command to build assets
     add_custom_command(
         OUTPUT ${GENERATED_ASSETS_BIN}
         COMMAND ${PYTHON} ${PROJECT_DIR}/tools/build_default_assets.py ${BUILD_ARGS}
         DEPENDS
-            ${SDKCONFIG}
-            ${PROJECT_DIR}/tools/build_default_assets.py
+            ${DEFAULT_ASSET_DEPS}
         COMMENT "Building default assets.bin based on configuration"
         VERBATIM
     )

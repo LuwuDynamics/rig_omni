@@ -1,0 +1,15 @@
+{
+  "language": "en",
+  "commands": [
+    {
+      "command": "g r ow k iy",
+      "text": "Groki",
+      "action": "wake"
+    },
+    {
+      "command": "y eh m iy",
+      "text": "Yemi",
+      "action": "wake"
+    }
+  ]
+}
