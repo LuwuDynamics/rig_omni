@@ -24,10 +24,11 @@ config OTA_URL
     string "OTA URL override (empty = auto by region)"
     default ""
     help
-        Leave empty to auto-select by FIRMWARE_REGION:
+        NVS key "ota_url" in namespace "wifi" wins when it is non-empty.
+        Leave this empty to auto-select by FIRMWARE_REGION:
           Domestic  -> https://xl-api.xgorobot.com/xiaolu/ota/
           Overseas  -> https://xl-api.luwudynamics.ai/xiaolu/ota/
-        Set a non-empty value to override the auto-selected URL.
+        A non-empty value replaces that region URL.
 
 config WEBSOCKET_URL
     string "WebSocket URL"
