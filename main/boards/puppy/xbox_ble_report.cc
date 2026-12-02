@@ -74,27 +74,32 @@ XboxBleEffect XboxBleReport(XboxBleMemory* memory, const uint8_t* report, size_t
     effect.dog_vx = -Axis(ReadU16(payload, 2));
     effect.dog_vyaw = -Axis(ReadU16(payload, 0));
 
-    if (Rose(buttons, previous, kButtonMenu)) {
-        effect.stop = true;
-    } else if (Rose(buttons, previous, kButtonA)) {
-        effect.wave = true;
-    } else if (Rose(buttons, previous, kButtonB)) {
-        effect.sit = true;
-    } else if (Rose(buttons, previous, kButtonX)) {
-        effect.hug = true;
-    } else if (Rose(buttons, previous, kButtonY)) {
-        effect.stretch = true;
-    } else if (Rose(buttons, previous, kButtonLb)) {
-        effect.shaking = true;
-    } else if (Rose(buttons, previous, kButtonRb)) {
-        effect.reset = true;
-    }
+    uint16_t remembered = buttons;
+    bool took = false;
+    auto consider = [&](uint16_t bit, bool* flag) {
+        if (!Rose(buttons, previous, bit)) {
+            return;
+        }
+        if (took) {
+            remembered = (uint16_t)(remembered & ~bit);
+            return;
+        }
+        *flag = true;
+        took = true;
+    };
+    consider(kButtonMenu, &effect.stop);
+    consider(kButtonA, &effect.wave);
+    consider(kButtonB, &effect.sit);
+    consider(kButtonX, &effect.hug);
+    consider(kButtonY, &effect.stretch);
+    consider(kButtonLb, &effect.shaking);
+    consider(kButtonRb, &effect.reset);
     if (effect.stop || effect.wave || effect.sit || effect.hug || effect.stretch ||
         effect.shaking || effect.reset) {
         effect.dog_vx = 0;
         effect.dog_vyaw = 0;
     }
-    memory->buttons = buttons;
+    memory->buttons = remembered;
     return effect;
 }
 

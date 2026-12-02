@@ -163,6 +163,18 @@ void TestShortReport() {
     Expect(body.dog_vx == 0 && body.dog_vyaw == 100, "short or invalid report does not move");
 }
 
+void TestTwoEdges() {
+    uint8_t report[16];
+    XboxBleMemory memory{};
+    Body body{};
+    Center(report);
+    report[13] = 0x03;
+    Apply(&body, XboxBleReport(&memory, report, 16));
+    Expect(body.wave == 1 && body.sit == 0, "A and B together run Wave first");
+    Apply(&body, XboxBleReport(&memory, report, 16));
+    Expect(body.wave == 1 && body.sit == 1, "the second button edge is not dropped");
+}
+
 void TestScale() {
     int vx = 1;
     int vyaw = 1;
@@ -181,6 +193,7 @@ int main() {
     TestButtons();
     TestTriggerAndMenu();
     TestShortReport();
+    TestTwoEdges();
     TestScale();
     if (failures != 0) {
         std::cout << failures << " failed\n";

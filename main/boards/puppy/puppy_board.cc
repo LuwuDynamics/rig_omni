@@ -751,6 +751,10 @@ public:
         gamepad_boot();
     }
 
+    virtual void OnWifiConnected() override {
+        Application::GetInstance().Schedule([]() { gamepad_on_wifi(); });
+    }
+
     virtual void OnInitializationComplete() override {
         gpio_set_level(LASER_GPIO, 0);  // 初始化完成，关闭激光
         ESP_LOGI(TAG, "Initialization complete, laser off");

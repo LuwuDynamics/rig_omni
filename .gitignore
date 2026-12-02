@@ -1,5 +1,6 @@
 # ===== 构建产物 =====
 build/
+tests/host-build/
 bin/
 dist/
 releases/

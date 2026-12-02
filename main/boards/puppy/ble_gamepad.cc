@@ -177,7 +177,7 @@ void ApplyReport(const uint8_t* data, size_t len) {
     if (effect.laser) {
         gpio_set_level(LASER_GPIO, 1);
         g_pad_laser = true;
-    } else {
+    } else if (g_pad_laser) {
         gpio_set_level(LASER_GPIO, 0);
         g_pad_laser = false;
     }
@@ -270,9 +270,9 @@ int OnSubscribe(uint16_t conn, const struct ble_gatt_error* error, struct ble_ga
         RejectUnsupported(conn);
         return 0;
     }
-        MarkReady(conn);
-        return 0;
-    }
+    MarkReady(conn);
+    return 0;
+}
 
 void SubscribeNext(uint16_t conn);
 
@@ -779,6 +779,11 @@ void gamepad_boot() {
     }
     if (ble_remote_is_running()) {
         g_suspended = true;
+    }
+}
+
+void gamepad_on_wifi() {
+    if (!g_have || g_suspended.load() || ble_remote_is_running()) {
         return;
     }
     if (!EnsureHost()) {
@@ -804,5 +809,7 @@ void gamepad_remote_set(bool enabled) {
 }
 
 void gamepad_boot() {}
+
+void gamepad_on_wifi() {}
 
 #endif
