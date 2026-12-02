@@ -107,3 +107,21 @@ Tool MCP nueva, solo en la placa Puppy, registrada en `InitializeTools()` y fuer
 - La expresión no usa esta tool. Sigue el mensaje `{"session_id":"<uuid>","type":"llm","emotion":"<nombre>"}`.
 
 Ningún otro argumento ni valor forma parte de esta tool. El robot no usa LEDs ni el láser para este color.
+
+## Puppy: mando Xbox por BLE
+
+Estas dos tools existen solo en la placa Puppy, en `InitializeTools()`, fuera de `user_only`. No tienen argumentos. Ningún otro argumento ni tool de mando forma parte de este contrato.
+
+El stick y los botones usan los nombres del layout estándar de Xbox. El firmware traduce el reporte HID del mando a esos botones.
+
+- Stick izquierdo: moverse, con zona muerta del 12 % y recorte a -100..100. Arriba es `dog_vx` positivo. A la izquierda es `dog_vyaw` positivo. El firmware aplica `vx = 2.2 * dog_vx` y `vyaw = -2.8 * dog_vyaw`, truncados a entero, sin bloquear, con `control_mode` 0, `motor_speed` 0 y `Action_ID` 0 al empezar a moverse. Con el stick en la zona muerta, `vx` y `vyaw` quedan en 0.
+- A es `self.dog.Wave`. B es `self.dog.Sit`. X es `self.dog.Hug`. Y es `self.dog.Stretch`. LB es `self.dog.Shaking`. RB es `self.dog.Reset`. En el firmware, el `Action_ID` de esa acción, con `vx` y `vyaw` en 0. Reset usa `Clear_State(2)`. Se aplica al presionar, una sola vez si se mantiene.
+- RT con más de la mitad del recorrido prende el láser. Por debajo de la mitad lo apaga. Es `self.laser.control` con `mode` 1 y 0.
+- Menú es DETENER: `vx` y `vyaw` en 0, lo mismo que `self.dog.move` con 0 y 0.
+- El stick derecho y el resto de botones no hacen nada en este corte.
+
+`self.gamepad.pair` busca durante 30 s un mando que anuncie el servicio HID 0x1812, se conecta, se vincula con LE Secure Connections Just Works y guarda el bond. Resultado: el texto `paired` seguido del nombre del mando. Errores, con `message` y nada más: `No gamepad found` si no aparece ninguno en 30 s, `Unsupported gamepad` si el Vendor ID del PnP ID no es 0x045E, y `BLE remote active` si `self.ble.remote_control` está prendido.
+
+`self.gamepad.forget` desconecta el mando, borra su bond y apaga la búsqueda en segundo plano. Resultado: `true`.
+
+Con un mando vinculado y desconectado, el robot busca en segundo plano solo ese mando y se reconecta al prenderlo. Sin bond no busca. Al desconectarse el mando, `vx` y `vyaw` pasan a 0 y el láser se apaga si lo había prendido el mando. Mientras `self.ble.remote_control` está prendido, el mando se desconecta y no se busca. Al apagar ese modo, la búsqueda sigue.

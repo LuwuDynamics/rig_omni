@@ -3,6 +3,7 @@
 #include "application.h"
 #include "audio_service.h"
 #include "ble_remote_control.h"
+#include "ble_gamepad.h"
 #include "button.h"
 #include "config.h"
 #include "mcp_server.h"
@@ -577,6 +578,7 @@ private:
             [this](const PropertyList& properties) -> ReturnValue {
                 int enable = properties["enable"].value<int>();
                 if (enable) {
+                    gamepad_remote_set(true);
                     if (!ble_remote_is_running()) {
                         ESP_LOGI(TAG, "Starting BLE remote control mode");
                         // 显示遥控模式表情
@@ -590,6 +592,7 @@ private:
                             ESP_LOGI(TAG, "BLE remote control started");
                             return std::string("蓝牙遥控模式已开启，请用小程序或 APP 连接");
                         } else {
+                            gamepad_remote_set(false);
                             ESP_LOGE(TAG, "Failed to start BLE remote control");
                             return std::string("蓝牙遥控模式启动失败");
                         }
@@ -605,8 +608,35 @@ private:
                         }
                         Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXIT_REMOTE());
                     }
+                    gamepad_remote_set(false);
                     return std::string("蓝牙遥控模式已关闭");
                 }
+            });
+
+        mcp_server.AddTool("self.gamepad.pair",
+            "Busca durante 30 s un mando que anuncie HID 0x1812, se vincula si es un Xbox Wireless Controller y guarda el bond.",
+            PropertyList(std::vector<Property>{}),
+            [](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                GamepadCall call = gamepad_pair();
+                if (!call.ok) {
+                    throw std::runtime_error(call.error);
+                }
+                std::string text = "paired";
+                if (call.name[0] != '\0') {
+                    text += " ";
+                    text += call.name;
+                }
+                return text;
+            });
+
+        mcp_server.AddTool("self.gamepad.forget",
+            "Desconecta el mando, borra su bond y apaga la busqueda en segundo plano.",
+            PropertyList(std::vector<Property>{}),
+            [](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                gamepad_forget();
+                return true;
             });
     }
 
@@ -718,6 +748,11 @@ public:
         display_->SetEmotion("launch");
         Application::GetInstance().PlaySound(Lang::Sounds::OGG_WOOF());
         ESP_LOGI(TAG, "Boot animation: stretch + silly + woof");
+        gamepad_boot();
+    }
+
+    virtual void OnWifiConnected() override {
+        Application::GetInstance().Schedule([]() { gamepad_on_wifi(); });
     }
 
     virtual void OnInitializationComplete() override {
