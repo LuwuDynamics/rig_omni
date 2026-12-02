@@ -125,3 +125,24 @@ El stick y los botones usan los nombres del layout estándar de Xbox. El firmwar
 `self.gamepad.forget` desconecta el mando, borra su bond y apaga la búsqueda en segundo plano. Resultado: `true`.
 
 Con un mando vinculado y desconectado, el robot busca en segundo plano solo ese mando y se reconecta al prenderlo. Sin bond no busca. Al desconectarse el mando, `vx` y `vyaw` pasan a 0 y el láser se apaga si lo había prendido el mando. Mientras `self.ble.remote_control` está prendido, el mando se desconecta y no se busca. Al apagar ese modo, la búsqueda sigue.
+
+## BluFi: URL de OTA
+
+El celular envía la URL de check OTA como datos personalizados de BluFi. El evento es `ESP_BLUFI_EVENT_RECV_CUSTOM_DATA`. El cuerpo es la URL en UTF-8, sin JSON y sin otros campos. El formato es el mismo que envía CAL-1037.
+
+Una URL válida cumple todo esto:
+
+- Empieza por `https://`.
+- No tiene espacios.
+- Mide como máximo 200 caracteres.
+- La ruta es `/xiaolu/ota` o `/xiaolu/ota/`.
+- El host es una IPv4 de cuatro enteros de 0 a 255, o un nombre de 1 a 253 caracteres con letras, dígitos, puntos y guiones.
+- No trae query, fragmento, usuario, puerto ni otro esquema.
+
+Si la ruta es `/xiaolu/ota`, el firmware agrega la barra final al guardar.
+
+Si la URL es válida, el firmware la escribe en NVS en el namespace `wifi` y la clave `ota_url`. `Ota::GetCheckVersionUrl` ya lee esa clave. Este evento no escribe `websocket.url`, `token`, `cf_id`, `cf_secret` ni cambia `CONFIG_WEBSOCKET_URL`.
+
+Si el payload está vacío o la URL no es válida, el firmware no escribe `ota_url` y no la borra. El valor anterior sigue igual.
+
+Ejemplos que se aceptan: `https://192.0.2.10/xiaolu/ota/`, `https://robot.example.test/xiaolu/ota/` y `https://192.0.2.10/xiaolu/ota` (se guarda con la barra final). Se rechazan el vacío, `http://192.0.2.10/xiaolu/ota/`, `javascript:alert(1)`, `https://999.1.1.1/xiaolu/ota/`, un valor con espacios, uno de 201 caracteres o más, y una ruta distinta de `/xiaolu/ota` o `/xiaolu/ota/`.

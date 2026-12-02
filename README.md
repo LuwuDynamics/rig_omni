@@ -242,6 +242,8 @@ The region selection automatically configures:
 - **Wake Word** — overseas enables ESP-SR's built-in "Hey Kira"; packaged models also depend on the board and active ESP-SR configuration
 - **WiFi Config EAF** — different `wificonfig.eaf` animation (with region-specific QR code) is selected at build time
 
+A BluFi custom-data frame (`ESP_BLUFI_EVENT_RECV_CUSTOM_DATA`) can store a check URL in NVS namespace `wifi`, key `ota_url`. `Ota::GetCheckVersionUrl` already reads that key. The payload is the URL in UTF-8 and uses the same rules CAL-1037 sends. It starts with `https://`, has no spaces, and is at most 200 characters. The path is `/xiaolu/ota` or `/xiaolu/ota/`. A missing final slash is added on save. The host is an IPv4 address of four integers from 0 to 255, or a name of 1 to 253 letters, digits, dots, and hyphens. Query, fragment, user, port, and any other scheme are rejected. This frame does not write `websocket.url`, `token`, `cf_id`, `cf_secret`, or `CONFIG_WEBSOCKET_URL`. An empty or invalid payload leaves `ota_url` unchanged. Examples are `https://192.0.2.10/xiaolu/ota/`, `https://robot.example.test/xiaolu/ota/`, and `https://192.0.2.10/xiaolu/ota`.
+
 The `wificonfig.eaf` file is auto-generated during build. Each board keeps two source files:
 
 ```

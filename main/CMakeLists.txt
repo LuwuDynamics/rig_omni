@@ -186,7 +186,7 @@ endif()
 
 # Auto Select Additional Sources
 if (CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING)
-    list(APPEND SOURCES "boards/common/blufi.cpp")
+    list(APPEND SOURCES "boards/common/blufi.cpp" "boards/common/blufi_ota_url.cc")
 endif ()
 
 # Language runtime (NVS-backed runtime switching)
