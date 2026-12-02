@@ -1,4 +1,6 @@
 #include "blufi.h"
+#include "blufi_ota_url.h"
+#include "settings.h"
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -927,6 +929,27 @@ void Blufi::_handle_event(esp_blufi_cb_event_t event, esp_blufi_cb_param_t* para
         case ESP_BLUFI_EVENT_REPORT_ERROR: {
             ESP_LOGW(BLUFI_TAG, "BLUFI report error: %d", param->report_error.state);
             esp_blufi_send_error_info(param->report_error.state);
+            break;
+        }
+        case ESP_BLUFI_EVENT_RECV_CUSTOM_DATA: {
+            struct NvsOtaUrlStore : BlufiOtaUrlStore {
+                void SetString(const char* ns, const char* key, const std::string& value) override {
+                    Settings(ns, true).SetString(key, value);
+                }
+            } nvs;
+            const uint8_t* data = nullptr;
+            size_t len = 0;
+            if (param != nullptr && param->custom_data.data != nullptr && param->custom_data.data_len > 0) {
+                data = param->custom_data.data;
+                len = static_cast<size_t>(param->custom_data.data_len);
+            }
+            const char* reason = nullptr;
+            if (ApplyBlufiOtaUrl(data, len, nvs, &reason)) {
+                ESP_LOGI(BLUFI_TAG, "%s", BlufiOtaUrlStoredLog());
+            } else {
+                const std::string line = BlufiOtaUrlRejectedLog(reason);
+                ESP_LOGW(BLUFI_TAG, "%s", line.c_str());
+            }
             break;
         }
         default:
