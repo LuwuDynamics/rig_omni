@@ -157,6 +157,12 @@ int main() {
     Expect(RecolorFacePixel(photo_mid, 8, 180, 240, grok, full, badge) == photo_mid,
            "full preview keeps the photo under the palette");
 
+    SpeakerFace held = grok;
+    SpeakerFace closed = FaceWhileSession(false, held);
+    Expect(!closed.active, "closed session drops the speaker palette");
+    Expect(RecolorPixel(photo_dark, 20, 240, closed) == photo_dark, "closed session keeps the original pixel");
+    Expect(FaceWhileSession(true, held).active, "open session keeps the speaker palette");
+
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);
         return 1;

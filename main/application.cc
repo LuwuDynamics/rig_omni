@@ -10,6 +10,7 @@
 #include "assets.h"
 #include "settings.h"
 #include "ota_policy.h"
+#include "session_policy.h"
 #include "speaker_palette.h"
 
 #include <cstring>
@@ -337,9 +338,14 @@ void Application::HandleNetworkConnectedEvent() {
 void Application::HandleNetworkDisconnectedEvent() {
     network_up_ = false;
     auto state = GetDeviceState();
-    if (protocol_ && (state == kDeviceStateConnecting || state == kDeviceStateListening ||
-                      state == kDeviceStateSpeaking ||
-                      (state == kDeviceStateIdle && protocol_->IsAudioChannelOpened()))) {
+    bool close_channel = state == kDeviceStateConnecting || state == kDeviceStateListening ||
+                         state == kDeviceStateSpeaking;
+#if CONFIG_BOARD_TYPE_PUPPY
+    if (protocol_ && state == kDeviceStateIdle && protocol_->IsAudioChannelOpened()) {
+        close_channel = true;
+    }
+#endif
+    if (protocol_ && close_channel) {
         ESP_LOGI(TAG, "Closing audio channel due to network disconnection");
         protocol_->CloseAudioChannel();
     }
@@ -560,7 +566,7 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnNetworkError([this](const std::string& message) {
-        if (opening_idle_session_) {
+        if (opening_idle_session_.load()) {
             ESP_LOGW(TAG, "Idle session open failed: %s", message.c_str());
             return;
         }
@@ -606,9 +612,11 @@ void Application::InitializeProtocol() {
                         if (GetAecMode() == kAecOff) {
                             audio_service_.PlaySound(BOARD_SOUND(OVER, OVER));
                         }
+#if CONFIG_BOARD_TYPE_PUPPY
                         if (remote_call_) {
                             listening_mode_ = kListeningModeAutoStop;
                         }
+#endif
                         if (listening_mode_ == kListeningModeManualStop) {
                             SetDeviceState(kDeviceStateIdle);
                         } else {
@@ -901,6 +909,9 @@ void Application::HandleWakeWordDetectedEvent() {
 
 void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     auto state = GetDeviceState();
+    if (opening_idle_session_.load()) {
+        return;
+    }
     if (state == kDeviceStateConnecting) {
         if (!protocol_->IsAudioChannelOpened()) {
             if (!protocol_->OpenAudioChannel()) {
@@ -908,9 +919,15 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
                 return;
             }
         }
-    } else if (!(state == kDeviceStateIdle && protocol_->IsAudioChannelOpened())) {
+#if CONFIG_BOARD_TYPE_PUPPY
+    } else if (!WakeContinuesOnOpenIdle(state, protocol_->IsAudioChannelOpened())) {
         return;
     }
+#else
+    } else {
+        return;
+    }
+#endif
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
 #if CONFIG_SEND_WAKE_WORD_DATA
@@ -1246,7 +1263,40 @@ void Application::ArmSessionRetry() {
     }
 }
 
+void Application::IdleOpenTask(void* arg) {
+    auto* self = static_cast<Application*>(arg);
+    bool opened = false;
+    if (self->protocol_) {
+        opened = self->protocol_->OpenAudioChannel();
+    }
+    self->Schedule([self, opened]() {
+        self->opening_idle_session_.store(false);
+        self->idle_open_task_ = nullptr;
+        bool live = opened && self->protocol_ && self->protocol_->IsAudioChannelOpened() && self->network_up_ &&
+                    self->GetDeviceState() == kDeviceStateIdle;
+        if (!live) {
+            if (opened && self->protocol_ && self->protocol_->IsAudioChannelOpened()) {
+                self->protocol_->CloseAudioChannel();
+            } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
+                       self->session_retry_wait_ == 0) {
+                self->ArmSessionRetry();
+            }
+            return;
+        }
+        self->session_was_open_ = true;
+        self->session_retry_wait_ = 0;
+        self->session_stable_ticks_ = 0;
+    });
+    vTaskDelete(NULL);
+}
+
 void Application::MaintainIdleSession() {
+#if !CONFIG_BOARD_TYPE_PUPPY
+    return;
+#endif
+    if (idle_open_task_ != nullptr) {
+        return;
+    }
     if (!idle_websocket_ || !protocol_ || !network_up_) {
         return;
     }
@@ -1283,16 +1333,18 @@ void Application::MaintainIdleSession() {
             return;
         }
     }
-    opening_idle_session_ = true;
-    bool opened = protocol_->OpenAudioChannel();
-    opening_idle_session_ = false;
-    if (!opened) {
-        ArmSessionRetry();
+    IdleOpenInput open_input;
+    open_input.enabled = true;
+    open_input.state = state;
+    if (PlanIdleOpen(open_input) != IdleOpenPlace::kOffMainLoop) {
         return;
     }
-    session_was_open_ = true;
-    session_retry_wait_ = 0;
-    session_stable_ticks_ = 0;
+    opening_idle_session_.store(true);
+    if (xTaskCreate(IdleOpenTask, "idle_open", 8192, this, 2, &idle_open_task_) != pdPASS) {
+        opening_idle_session_.store(false);
+        idle_open_task_ = nullptr;
+        ArmSessionRetry();
+    }
 }
 
 void Application::BeginCallListening() {
@@ -1318,6 +1370,9 @@ void Application::ApplyBridgeControl(BridgeControl control) {
     }
     auto state = GetDeviceState();
     if (control == BridgeControl::kCallStop) {
+        if (!CallStopLeaves(remote_call_)) {
+            return;
+        }
         remote_call_ = false;
         if (state == kDeviceStateListening) {
             protocol_->SendStopListening();
@@ -1348,11 +1403,17 @@ void Application::ApplyBridgeControl(BridgeControl control) {
 }
 
 void Application::HandleAudioChannelClosed() {
+    if (opening_idle_session_.load()) {
+        return;
+    }
     if (protocol_ && protocol_->IsAudioChannelOpened()) {
         return;
     }
     remote_call_ = false;
     auto display = Board::GetInstance().GetDisplay();
+#if CONFIG_BOARD_TYPE_PUPPY
+    display->SetSpeakerFace(FaceWhileSession(false, SpeakerFace{}));
+#endif
     display->SetChatMessage("system", "");
     SetDeviceState(kDeviceStateIdle);
     if (idle_websocket_ && session_retry_wait_ == 0) {

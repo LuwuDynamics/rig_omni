@@ -190,7 +190,13 @@ static void ble_remote_advertise() {
 /**
  * @brief NimBLE 主机同步回调
  */
+static void (*g_saved_sync)(void) = nullptr;
+static void (*g_saved_reset)(int) = nullptr;
+
 static void ble_remote_on_sync() {
+    if (g_saved_sync != nullptr && g_saved_sync != ble_remote_on_sync) {
+        g_saved_sync();
+    }
     ESP_LOGI(TAG, "BLE host synced");
     ble_remote_advertise();
 }
@@ -200,6 +206,9 @@ static void ble_remote_on_sync() {
  */
 static void ble_remote_on_reset(int reason) {
     ESP_LOGW(TAG, "BLE host reset, reason=%d", reason);
+    if (g_saved_reset != nullptr && g_saved_reset != ble_remote_on_reset) {
+        g_saved_reset(reason);
+    }
 }
 
 /**
@@ -239,7 +248,12 @@ extern "C" bool ble_remote_init() {
         // NimBLE 已经在运行（由 BluFi 初始化），复用它
         ESP_LOGI(TAG, "NimBLE already running, reusing existing stack");
         
-        // 设置新的回调
+        if (ble_hs_cfg.sync_cb != ble_remote_on_sync) {
+            g_saved_sync = ble_hs_cfg.sync_cb;
+        }
+        if (ble_hs_cfg.reset_cb != ble_remote_on_reset) {
+            g_saved_reset = ble_hs_cfg.reset_cb;
+        }
         ble_hs_cfg.sync_cb = ble_remote_on_sync;
         ble_hs_cfg.reset_cb = ble_remote_on_reset;
         
@@ -324,6 +338,14 @@ extern "C" void ble_remote_deinit() {
         g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     }
 
+    if (g_saved_sync != nullptr) {
+        ble_hs_cfg.sync_cb = g_saved_sync;
+    }
+    if (g_saved_reset != nullptr) {
+        ble_hs_cfg.reset_cb = g_saved_reset;
+    }
+    g_saved_sync = nullptr;
+    g_saved_reset = nullptr;
     g_ble_running = false;
     ESP_LOGI(TAG, "BLE remote control stopped");
 }

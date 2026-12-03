@@ -86,6 +86,9 @@ int main() {
 
     Expect(std::strcmp(EyeColorMissingArgumentMessage("self.screen.set_eye_color", "color"), "Invalid color") == 0,
            "missing color argument is Invalid color");
+    const char* renamed = EyeColorMissingArgumentMessage("self.screen.renamed", "color");
+    Expect(renamed != nullptr && std::strcmp(renamed, "Invalid color") == 0,
+           "renamed tool still reports Invalid color");
     Expect(EyeColorMissingArgumentMessage("self.dog.move", "dog_vx") == nullptr,
            "other tools keep their own missing-argument error");
 

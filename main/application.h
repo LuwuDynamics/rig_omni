@@ -6,6 +6,7 @@
 #include <freertos/task.h>
 #include <esp_timer.h>
 
+#include <atomic>
 #include <string>
 #include <mutex>
 #include <deque>
@@ -156,7 +157,8 @@ private:
     bool network_up_ = false;
     bool idle_websocket_ = false;
     bool remote_call_ = false;
-    bool opening_idle_session_ = false;
+    std::atomic<bool> opening_idle_session_{false};
+    TaskHandle_t idle_open_task_ = nullptr;
     int session_retry_seconds_ = 5;
     int session_retry_wait_ = 0;
     int session_stable_ticks_ = 0;
@@ -177,6 +179,7 @@ private:
     void ContinueOpenAudioChannel(ListeningMode mode);
     void ContinueWakeWordInvoke(const std::string& wake_word);
     void MaintainIdleSession();
+    static void IdleOpenTask(void* arg);
     void ArmSessionRetry();
     void BeginCallListening();
     void ApplyBridgeControl(BridgeControl control);

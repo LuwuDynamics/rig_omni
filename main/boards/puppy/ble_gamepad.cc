@@ -2,8 +2,11 @@
 
 #include "sdkconfig.h"
 
+#include "gamepad_scan.h"
+
 #include <atomic>
 #include <cstring>
+#include <mutex>
 
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 
@@ -80,8 +83,9 @@ uint8_t g_id[6] = {};
 uint8_t g_link_type = 0;
 uint8_t g_link[6] = {};
 char g_name[32] = {};
+std::mutex g_name_mu;
 XboxBleMemory g_memory{};
-Step g_step = Step::Idle;
+std::atomic<int> g_step{static_cast<int>(Step::Idle)};
 uint16_t g_dis_start = 0;
 uint16_t g_dis_end = 0;
 uint16_t g_hid_start = 0;
@@ -97,6 +101,19 @@ uint16_t Uuid16(const ble_uuid_any_t* uuid) {
     return ble_uuid_u16(&uuid->u);
 }
 
+Step StepNow() {
+    return static_cast<Step>(g_step.load());
+}
+
+void SetStep(Step step) {
+    g_step.store(static_cast<int>(step));
+}
+
+void CopyName(char* dst, size_t n) {
+    std::lock_guard<std::mutex> lock(g_name_mu);
+    memcpy(dst, g_name, n);
+}
+
 void RememberName(const ble_hs_adv_fields* fields) {
     if (fields->name == nullptr || fields->name_len == 0) {
         return;
@@ -105,6 +122,7 @@ void RememberName(const ble_hs_adv_fields* fields) {
     if (n > sizeof(g_name) - 1) {
         n = sizeof(g_name) - 1;
     }
+    std::lock_guard<std::mutex> lock(g_name_mu);
     memcpy(g_name, fields->name, n);
     g_name[n] = '\0';
 }
@@ -138,12 +156,18 @@ void Deadman() {
 }
 
 void ApplyReport(const uint8_t* data, size_t len) {
+    bool was_stopped = vx == 0.0f && vyaw == 0.0f;
     XboxBleEffect effect = XboxBleReport(&g_memory, data, len);
     if (effect.ignored) {
         return;
     }
-    control_mode = 0;
-    motor_speed = 0;
+    bool action = effect.stop || effect.wave || effect.sit || effect.hug || effect.stretch ||
+                  effect.shaking || effect.reset;
+    bool driving = effect.dog_vx != 0 || effect.dog_vyaw != 0;
+    if (EngageGait(was_stopped, !action && driving)) {
+        control_mode = 0;
+        motor_speed = 0;
+    }
     if (effect.stop || effect.wave || effect.sit || effect.hug || effect.stretch ||
         effect.shaking || effect.reset) {
         DogMoveCancel();
@@ -246,9 +270,11 @@ void DeleteConnBond(uint16_t conn) {
 }
 
 void MarkReady(uint16_t conn) {
-    g_step = Step::Ready;
+    SetStep(Step::Ready);
     SavePeer(conn);
-    ESP_LOGI(TAG, "paired %s", g_name);
+    char shown[32];
+    CopyName(shown, sizeof(shown));
+    ESP_LOGI(TAG, "paired %s", shown);
     SystemInfo::PrintHeapStats();
     if (g_pair.load()) {
         g_result.store(kPaired, std::memory_order_release);
@@ -446,10 +472,10 @@ int OnServices(uint16_t conn, const struct ble_gatt_error* error, const struct b
 }
 
 void BeginDiscover(uint16_t conn) {
-    if (g_step != Step::NeedDisc) {
+    if (StepNow() != Step::NeedDisc) {
         return;
     }
-    g_step = Step::Idle;
+    SetStep(Step::Idle);
     g_dis_start = 0;
     g_dis_end = 0;
     g_hid_start = 0;
@@ -513,11 +539,11 @@ int GapEvent(struct ble_gap_event* event, void* arg) {
             if (event->connect.status != 0) {
                 ESP_LOGW(TAG, "connect failed status=%d", event->connect.status);
                 g_conn = BLE_HS_CONN_HANDLE_NONE;
-                g_step = Step::Idle;
+                SetStep(Step::Idle);
                 return 0;
             }
             g_conn = event->connect.conn_handle;
-            g_step = Step::NeedDisc;
+            SetStep(Step::NeedDisc);
             UpdateConnParams(event->connect.conn_handle);
             int rc = ble_gap_security_initiate(event->connect.conn_handle);
             if (rc == BLE_HS_EALREADY || rc != 0) {
@@ -528,7 +554,7 @@ int GapEvent(struct ble_gap_event* event, void* arg) {
         case BLE_GAP_EVENT_DISCONNECT:
             g_conn = BLE_HS_CONN_HANDLE_NONE;
             g_connecting = false;
-            g_step = Step::Idle;
+            SetStep(Step::Idle);
             Deadman();
             ESP_LOGI(TAG, "gamepad disconnected reason=%d", event->disconnect.reason);
             if (!g_suspended.load() && g_have && !g_pair.load()) {
@@ -608,13 +634,13 @@ void StartScan(bool active) {
 }
 
 void ArmScan() {
-    if (!g_synced.load() || g_suspended.load() || g_connecting.load() ||
-        g_conn.load() != BLE_HS_CONN_HANDLE_NONE || g_scanning.load()) {
-        return;
-    }
-    if (g_pair.load() && g_result.load() == kPending) {
+    bool pairing = g_pair.load() && g_result.load() == kPending;
+    GamepadScan plan = PlanGamepadScan(g_synced.load(), g_suspended.load(), g_connecting.load(),
+                                       g_conn.load() != BLE_HS_CONN_HANDLE_NONE, g_scanning.load(),
+                                       pairing, g_have);
+    if (plan == GamepadScan::kActive) {
         StartScan(true);
-    } else if (g_have && !g_pair.load()) {
+    } else if (plan == GamepadScan::kPassive) {
         StartScan(false);
     }
 }
@@ -636,7 +662,43 @@ void HostTask(void* param) {
     nimble_port_freertos_deinit();
 }
 
+struct SavedSm {
+    bool have;
+    decltype(ble_hs_cfg.sm_io_cap) io_cap;
+    decltype(ble_hs_cfg.sm_bonding) bonding;
+    decltype(ble_hs_cfg.sm_mitm) mitm;
+    decltype(ble_hs_cfg.sm_sc) sc;
+    decltype(ble_hs_cfg.sm_our_key_dist) our_key;
+    decltype(ble_hs_cfg.sm_their_key_dist) their_key;
+    decltype(ble_hs_cfg.store_status_cb) store_status;
+};
+
+SavedSm g_saved_sm{};
+
+void RestoreBlufiSecurity() {
+    if (!g_saved_sm.have) {
+        return;
+    }
+    ble_hs_cfg.sm_io_cap = g_saved_sm.io_cap;
+    ble_hs_cfg.sm_bonding = g_saved_sm.bonding;
+    ble_hs_cfg.sm_mitm = g_saved_sm.mitm;
+    ble_hs_cfg.sm_sc = g_saved_sm.sc;
+    ble_hs_cfg.sm_our_key_dist = g_saved_sm.our_key;
+    ble_hs_cfg.sm_their_key_dist = g_saved_sm.their_key;
+    ble_hs_cfg.store_status_cb = g_saved_sm.store_status;
+}
+
 void ConfigureSecurity() {
+    if (!g_saved_sm.have) {
+        g_saved_sm.io_cap = ble_hs_cfg.sm_io_cap;
+        g_saved_sm.bonding = ble_hs_cfg.sm_bonding;
+        g_saved_sm.mitm = ble_hs_cfg.sm_mitm;
+        g_saved_sm.sc = ble_hs_cfg.sm_sc;
+        g_saved_sm.our_key = ble_hs_cfg.sm_our_key_dist;
+        g_saved_sm.their_key = ble_hs_cfg.sm_their_key_dist;
+        g_saved_sm.store_status = ble_hs_cfg.store_status_cb;
+        g_saved_sm.have = true;
+    }
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 0;
@@ -679,16 +741,21 @@ GamepadCall gamepad_pair() {
         call.error = "BLE remote active";
         return call;
     }
-    if (g_step == Step::Ready && g_conn.load() != BLE_HS_CONN_HANDLE_NONE) {
+    if (StepNow() == Step::Ready && g_conn.load() != BLE_HS_CONN_HANDLE_NONE) {
         call.ok = true;
-        memcpy(call.name, g_name, sizeof(call.name));
+        CopyName(call.name, sizeof(call.name));
+        RestoreBlufiSecurity();
         return call;
     }
-    g_name[0] = '\0';
+    {
+        std::lock_guard<std::mutex> lock(g_name_mu);
+        g_name[0] = '\0';
+    }
     g_result.store(kPending);
     g_pair = true;
     if (!EnsureHost()) {
         g_pair = false;
+        RestoreBlufiSecurity();
         return call;
     }
     ArmScan();
@@ -709,12 +776,13 @@ GamepadCall gamepad_pair() {
     if (result == kPaired) {
         call.ok = true;
         call.error = nullptr;
-        memcpy(call.name, g_name, sizeof(call.name));
+        CopyName(call.name, sizeof(call.name));
+        RestoreBlufiSecurity();
         return call;
     }
     ble_gap_disc_cancel();
     g_scanning = false;
-    if (result != kUnsupported && g_conn.load() != BLE_HS_CONN_HANDLE_NONE && g_step != Step::Ready) {
+    if (result != kUnsupported && g_conn.load() != BLE_HS_CONN_HANDLE_NONE && StepNow() != Step::Ready) {
         ble_gap_terminate(g_conn.load(), BLE_ERR_REM_USER_CONN_TERM);
     }
     if (result == kUnsupported) {
@@ -723,6 +791,7 @@ GamepadCall gamepad_pair() {
     if (g_have && g_conn.load() == BLE_HS_CONN_HANDLE_NONE) {
         ArmScan();
     }
+    RestoreBlufiSecurity();
     return call;
 }
 

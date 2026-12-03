@@ -165,7 +165,7 @@ choice WAKE_WORD_TYPE
 
     config USE_CUSTOM_WAKE_WORD
         bool "Multinet model (Custom Wake Word)"
-        depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
+        depends on BOARD_TYPE_PUPPY && (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
         help
             Requires ESP32 S3 and PSRAM
 
