@@ -1,4 +1,5 @@
 #include "call_message.h"
+#include "session_policy.h"
 
 #include <iostream>
 
@@ -15,6 +16,15 @@ void Expect(BridgeControl actual, BridgeControl expected, const char* name) {
     failures++;
 }
 
+void Expect(bool condition, const char* name) {
+    if (condition) {
+        std::cout << "ok " << name << "\n";
+        return;
+    }
+    std::cout << "FAIL " << name << "\n";
+    failures++;
+}
+
 }  // namespace
 
 int main() {
@@ -23,6 +33,38 @@ int main() {
     Expect(ClassifyBridgeControl("call", "pause"), BridgeControl::kIgnore, "call state invalid");
     Expect(ClassifyBridgeControl("call", nullptr), BridgeControl::kIgnore, "call without state");
     Expect(ClassifyBridgeControl("keepalive", nullptr), BridgeControl::kKeepalive, "keepalive");
+
+    IdleOpenInput due;
+    due.enabled = true;
+    due.state = kDeviceStateIdle;
+    Expect(PlanIdleOpen(due) == IdleOpenPlace::kOffMainLoop, "idle retry opens off the main loop");
+    IdleOpenInput inflight = due;
+    inflight.open_in_flight = true;
+    Expect(PlanIdleOpen(inflight) == IdleOpenPlace::kSkip, "an open already running is not started again");
+    IdleOpenInput open_channel = due;
+    open_channel.channel_open = true;
+    Expect(PlanIdleOpen(open_channel) == IdleOpenPlace::kTrackOpen, "an open channel is tracked");
+    IdleOpenInput was_open = due;
+    was_open.session_was_open = true;
+    Expect(PlanIdleOpen(was_open) == IdleOpenPlace::kRearm, "a dropped session rearms the retry");
+    IdleOpenInput waiting = due;
+    waiting.retry_wait = 5;
+    Expect(PlanIdleOpen(waiting) == IdleOpenPlace::kWait, "a retry wait above one tick waits");
+    IdleOpenInput last_wait = due;
+    last_wait.retry_wait = 1;
+    Expect(PlanIdleOpen(last_wait) == IdleOpenPlace::kOffMainLoop, "the last retry tick opens off the main loop");
+    IdleOpenInput listening = due;
+    listening.state = kDeviceStateListening;
+    Expect(PlanIdleOpen(listening) == IdleOpenPlace::kRearm, "listening without a channel rearms");
+    IdleOpenInput connecting = due;
+    connecting.state = kDeviceStateConnecting;
+    Expect(PlanIdleOpen(connecting) == IdleOpenPlace::kSkip, "connecting does not start an idle open");
+    Expect(TouchWhileOpeningIdle(true) == ChannelTouch::kLeave, "chat leaves while idle open holds the channel");
+    Expect(TouchWhileOpeningIdle(false) == ChannelTouch::kProceed, "chat proceeds when no idle open is running");
+    Expect(!CallStopLeaves(false), "call stop leaves a local conversation alone");
+    Expect(CallStopLeaves(true), "call stop leaves a remote call");
+    Expect(WakeContinuesOnOpenIdle(kDeviceStateIdle, true), "wake word continues when idle already has a channel");
+    Expect(!WakeContinuesOnOpenIdle(kDeviceStateListening, true), "listening does not use the idle channel path");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

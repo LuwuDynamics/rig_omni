@@ -10,6 +10,13 @@ struct SpeakerFace {
     bool active = false;
 };
 
+inline SpeakerFace FaceWhileSession(bool open, const SpeakerFace& current) {
+    if (!open) {
+        return SpeakerFace{};
+    }
+    return current;
+}
+
 inline bool ParseAccentColor(const char* accent, uint32_t* out) {
     if (accent == nullptr || std::strlen(accent) != 7 || accent[0] != '#') {
         return false;

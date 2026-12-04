@@ -1,3 +1,4 @@
+#include "gamepad_scan.h"
 #include "xbox_ble_report.h"
 
 #include <cstring>
@@ -195,6 +196,15 @@ int main() {
     TestShortReport();
     TestTwoEdges();
     TestScale();
+    Expect(PlanGamepadScan(true, false, false, false, true, true, true) == GamepadScan::kActive,
+           "pair starts an active scan while a passive scan is running");
+    Expect(PlanGamepadScan(true, false, false, false, false, false, true) == GamepadScan::kPassive,
+           "a saved pad with no scan starts a passive scan");
+    Expect(PlanGamepadScan(true, false, false, true, false, true, true) == GamepadScan::kNone,
+           "a connected pad does not start a scan");
+    Expect(EngageGait(true, true), "gait engages when movement starts");
+    Expect(!EngageGait(true, false), "a centered stick does not engage gait");
+    Expect(!EngageGait(false, true), "an ongoing move does not engage gait again");
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

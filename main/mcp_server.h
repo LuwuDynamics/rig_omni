@@ -55,6 +55,10 @@ enum PropertyType {
     kPropertyTypeString
 };
 
+struct MissingArgument {
+    const char* text;
+};
+
 class Property {
 private:
     std::string name_;
@@ -63,11 +67,15 @@ private:
     bool has_default_value_;
     std::optional<int> min_value_;  // 新增：整数最小值
     std::optional<int> max_value_;  // 新增：整数最大值
+    const char* missing_error_ = nullptr;
 
 public:
     // Required field constructor
     Property(const std::string& name, PropertyType type)
         : name_(name), type_(type), has_default_value_(false) {}
+
+    Property(const std::string& name, PropertyType type, MissingArgument missing)
+        : name_(name), type_(type), has_default_value_(false), missing_error_(missing.text) {}
 
     // Optional field constructor with default value
     template<typename T>
@@ -97,6 +105,7 @@ public:
     inline const std::string& name() const { return name_; }
     inline PropertyType type() const { return type_; }
     inline bool has_default_value() const { return has_default_value_; }
+    inline const char* missing_error() const { return missing_error_; }
     inline bool has_range() const { return min_value_.has_value() && max_value_.has_value(); }
     inline int min_value() const { return min_value_.value_or(0); }
     inline int max_value() const { return max_value_.value_or(0); }

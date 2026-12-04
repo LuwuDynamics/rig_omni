@@ -145,6 +145,14 @@ int main() {
     Reject(user, true, "userinfo keeps a previous value", secret);
     Reject(port, false, "port does not create a value", secret);
     Reject(not_utf8, true, "non utf-8 keeps a previous value", secret);
+    const Payload leading_zero = Utf8("https://01.2.3.4/xiaolu/ota/");
+    MemStore leading_store;
+    const char* leading_reason = nullptr;
+    Expect(!ApplyBlufiOtaUrl(reinterpret_cast<const uint8_t*>(leading_zero.bytes.data()), leading_zero.bytes.size(),
+                             leading_store, &leading_reason) &&
+               leading_store.writes.empty() && leading_reason != nullptr &&
+               std::string(leading_reason) == "host",
+           "an ipv4 octet with a leading zero is rejected as host");
     Reject(Payload{}, false, "null payload does not create a value", secret);
 
     if (failures != 0) {

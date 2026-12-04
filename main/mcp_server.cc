@@ -13,9 +13,6 @@
 
 #include "application.h"
 #include "display.h"
-#if CONFIG_BOARD_TYPE_PUPPY
-#include "eye_color.h"
-#endif
 #include "oled_display.h"
 #include "assets/lang_config.h"
 #include "board.h"
@@ -700,15 +697,12 @@ void McpServer::DoToolCall(int id, const std::string& tool_name, const cJSON* to
             }
 
             if (!argument.has_default_value() && !found) {
-#if CONFIG_BOARD_TYPE_PUPPY
-                const char* eye_color_error =
-                    EyeColorMissingArgumentMessage(tool_name.c_str(), argument.name().c_str());
-                if (eye_color_error != nullptr) {
-                    ESP_LOGE(TAG, "tools/call: %s", eye_color_error);
-                    ReplyError(id, eye_color_error);
+                const char* missing_error = argument.missing_error();
+                if (missing_error != nullptr) {
+                    ESP_LOGE(TAG, "tools/call: %s", missing_error);
+                    ReplyError(id, missing_error);
                     return;
                 }
-#endif
                 ESP_LOGE(TAG, "tools/call: Missing valid argument: %s", argument.name().c_str());
                 ReplyError(id, "Missing valid argument: " + argument.name());
                 return;
