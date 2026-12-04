@@ -18,6 +18,8 @@ WebsocketProtocol::WebsocketProtocol() {
 }
 
 WebsocketProtocol::~WebsocketProtocol() {
+    std::lock_guard<std::mutex> lock(channel_mu_);
+    websocket_.reset();
     vEventGroupDelete(event_group_handle_);
 }
 
@@ -27,6 +29,10 @@ bool WebsocketProtocol::Start() {
 }
 
 bool WebsocketProtocol::SendAudio(std::unique_ptr<AudioStreamPacket> packet) {
+    std::unique_lock<std::mutex> lock(channel_mu_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return false;
+    }
     if (websocket_ == nullptr || !websocket_->IsConnected()) {
         return false;
     }
@@ -59,6 +65,14 @@ bool WebsocketProtocol::SendAudio(std::unique_ptr<AudioStreamPacket> packet) {
 }
 
 bool WebsocketProtocol::SendText(const std::string& text) {
+    std::unique_lock<std::mutex> lock(channel_mu_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return false;
+    }
+    return SendTextUnlocked(text);
+}
+
+bool WebsocketProtocol::SendTextUnlocked(const std::string& text) {
     if (websocket_ == nullptr || !websocket_->IsConnected()) {
         return false;
     }
@@ -73,15 +87,24 @@ bool WebsocketProtocol::SendText(const std::string& text) {
 }
 
 bool WebsocketProtocol::IsAudioChannelOpened() const {
+    std::unique_lock<std::mutex> lock(channel_mu_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return false;
+    }
     return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_ && !IsTimeout();
 }
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
+    std::unique_lock<std::mutex> lock(channel_mu_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return;
+    }
     websocket_.reset();
 }
 
 bool WebsocketProtocol::OpenAudioChannel() {
+    std::lock_guard<std::mutex> lock(channel_mu_);
     Settings settings("websocket", false);
     TunnelAccess access;
     access.url = FirstNonEmpty(settings.GetString("url"), CONFIG_WEBSOCKET_URL);
@@ -181,7 +204,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
 
     // Send hello message to describe the client
     auto message = GetHelloMessage();
-    if (!SendText(message)) {
+    if (!SendTextUnlocked(message)) {
         return false;
     }
 

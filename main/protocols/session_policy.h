@@ -6,6 +6,14 @@ enum class IdleOpenPlace {
     kSkip,
     kOnMainLoop,
     kOffMainLoop,
+    kTrackOpen,
+    kRearm,
+    kWait,
+};
+
+enum class ChannelTouch {
+    kLeave,
+    kProceed,
 };
 
 struct IdleOpenInput {
@@ -18,11 +26,29 @@ struct IdleOpenInput {
 };
 
 inline IdleOpenPlace PlanIdleOpen(const IdleOpenInput& in) {
-    if (!in.enabled || in.channel_open || in.open_in_flight || in.state != kDeviceStateIdle ||
-        in.session_was_open || in.retry_wait > 0) {
+    if (!in.enabled || in.open_in_flight) {
         return IdleOpenPlace::kSkip;
     }
+    if (in.state != kDeviceStateIdle && in.state != kDeviceStateListening && in.state != kDeviceStateSpeaking) {
+        return IdleOpenPlace::kSkip;
+    }
+    if (in.channel_open) {
+        return IdleOpenPlace::kTrackOpen;
+    }
+    if (in.session_was_open || in.state != kDeviceStateIdle) {
+        return IdleOpenPlace::kRearm;
+    }
+    if (in.retry_wait > 1) {
+        return IdleOpenPlace::kWait;
+    }
     return IdleOpenPlace::kOffMainLoop;
+}
+
+inline ChannelTouch TouchWhileOpeningIdle(bool opening_idle) {
+    if (opening_idle) {
+        return ChannelTouch::kLeave;
+    }
+    return ChannelTouch::kProceed;
 }
 
 inline bool CallStopLeaves(bool remote_call) {
