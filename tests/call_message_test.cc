@@ -1,7 +1,11 @@
 #include "call_message.h"
 #include "session_policy.h"
 
+#include <cstdint>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 
 namespace {
 
@@ -14,6 +18,14 @@ void Expect(BridgeControl actual, BridgeControl expected, const char* name) {
     }
     std::cout << "FAIL " << name << "\n";
     failures++;
+}
+
+std::string ReadRepoFile(const char* path) {
+    std::ifstream in(path);
+    if (!in) {
+        return {};
+    }
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 void Expect(bool condition, const char* name) {
@@ -65,6 +77,25 @@ int main() {
     Expect(CallStopLeaves(true), "call stop leaves a remote call");
     Expect(WakeContinuesOnOpenIdle(kDeviceStateIdle, true), "wake word continues when idle already has a channel");
     Expect(!WakeContinuesOnOpenIdle(kDeviceStateListening, true), "listening does not use the idle channel path");
+
+    auto published = PublishIdleChannel(reinterpret_cast<Application*>(static_cast<uintptr_t>(1)),
+                                        reinterpret_cast<Protocol*>(static_cast<uintptr_t>(2)));
+    Expect(published.app == reinterpret_cast<Application*>(static_cast<uintptr_t>(1)) &&
+               published.channel == reinterpret_cast<Protocol*>(static_cast<uintptr_t>(2)),
+           "idle open publishes the channel captured on the main loop");
+    auto absent = PublishIdleChannel(published.app, nullptr);
+    Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");
+
+    const std::string application = ReadRepoFile("main/application.cc");
+    const auto task = application.find("void Application::IdleOpenTask");
+    const auto schedule = application.find("Schedule(", task == std::string::npos ? 0 : task);
+    const std::string prefix = task == std::string::npos || schedule == std::string::npos
+                                   ? std::string()
+                                   : application.substr(task, schedule - task);
+    Expect(prefix.find("OpenAudioChannel") != std::string::npos && prefix.find("protocol_") == std::string::npos,
+           "IdleOpenTask opens the published channel and does not read protocol_");
+    Expect(application.find("PublishIdleChannel(") != std::string::npos,
+           "MaintainIdleSession publishes the channel before the idle open task");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

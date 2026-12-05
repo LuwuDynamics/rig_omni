@@ -58,3 +58,18 @@ inline bool CallStopLeaves(bool remote_call) {
 inline bool WakeContinuesOnOpenIdle(DeviceState state, bool channel_open) {
     return state == kDeviceStateIdle && channel_open;
 }
+
+class Application;
+class Protocol;
+
+struct PublishedIdleChannel {
+    Application* app = nullptr;
+    Protocol* channel = nullptr;
+};
+
+inline PublishedIdleChannel PublishIdleChannel(Application* app, Protocol* channel) {
+    PublishedIdleChannel published;
+    published.app = app;
+    published.channel = channel;
+    return published;
+}

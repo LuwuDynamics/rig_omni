@@ -350,7 +350,7 @@ private:
         mcp_server.AddTool("self.screen.set_eye_color",
             "Set the eye and face color on the round screen. color is #RRGGBB. The eyes use that color on black until the next valid speaker message.",
             PropertyList({
-                Property("color", kPropertyTypeString, MissingArgument{"Invalid color"}),
+                Property("color", kPropertyTypeString, MissingArgument{EyeColorMissingArgument()}),
             }),
             [this](const PropertyList& properties) -> ReturnValue {
                 SpeakerFace face;
