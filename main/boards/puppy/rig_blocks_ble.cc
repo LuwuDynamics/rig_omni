@@ -90,6 +90,15 @@ static void rig_blocks_apply() {
     }
 }
 
+static void rig_blocks_flush();
+
+static void rig_blocks_flush_from_script(void* user) {
+    (void)user;
+    ble_hs_lock();
+    rig_blocks_flush();
+    ble_hs_unlock();
+}
+
 static void rig_blocks_flush() {
     if (!g_accepting || g_conn_handle == BLE_HS_CONN_HANDLE_NONE || g_tx_handle == 0) {
         return;
@@ -172,6 +181,7 @@ void rig_blocks_on_start() {
     g_applied_seq = 0;
     RigReplReset();
     RigReplSetNotifyMax(20);
+    RigReplSetFlush(rig_blocks_flush_from_script, nullptr);
     rig_blocks_log_heap();
 }
 

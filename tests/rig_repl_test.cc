@@ -1,5 +1,6 @@
 #include "rig_repl.h"
 #include "rig_blocks_ble.h"
+#include "rig_py.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -104,7 +105,7 @@ std::string ExecuteBytes() {
     bytes.push_back('\x03');
     bytes.push_back('\x03');
     bytes.push_back('\x05');
-    bytes += "from rig import Robot\nrobot = Robot()\nrobot.forward(80)\n";
+    bytes += "print(6*7)\n";
     bytes.push_back('\x04');
     return bytes;
 }
@@ -113,10 +114,8 @@ const char* kExecuteOut =
     "KeyboardInterrupt\r\n>>> "
     "KeyboardInterrupt\r\n>>> "
     "paste mode; Ctrl-C to cancel, Ctrl-D to finish\r\n=== "
-    "from rig import Robot\r\n=== "
-    "robot = Robot()\r\n=== "
-    "robot.forward(80)\r\n=== "
-    ">>> ";
+    "print(6*7)\r\n=== "
+    "42\r\n>>> ";
 
 std::string g_log;
 
@@ -147,93 +146,46 @@ void TestConnectPasteAndInterrupt() {
     Expect(DrainAll() == "paste mode; Ctrl-C to cancel, Ctrl-D to finish\r\n=== ",
            "ctrl-e paste banner");
 
-    Feed("from rig import Robot\n", 0);
-    Expect(DrainAll() == "from rig import Robot\r\n=== ", "paste echoes line");
-    Feed("robot.wave()\n", 0);
-    Expect(DrainAll() == "robot.wave()\r\n=== ", "paste echoes wave");
+    Feed("print(1)\n", 0);
+    Expect(DrainAll() == "print(1)\r\n=== ", "paste echoes line");
+    Feed("print(2)\n", 0);
+    Expect(DrainAll() == "print(2)\r\n=== ", "paste echoes second line");
     Feed(std::string("\x04", 1), 0);
-    Expect(DrainAll() == ">>> ", "ctrl-d ends with prompt");
-    RigReplMotion wave = RigReplMotionNow();
-    Expect(wave.effect == kRigEffectWave && wave.action_id == 1 && wave.vx == 0.0f &&
-               wave.vyaw == 0.0f && wave.control_mode == 0,
-           "wave sets action and stops translation");
+    Expect(DrainAll() == "1\r\n2\r\n>>> ", "ctrl-d runs the script and prompts");
 
-    Feed("robot.stand()\n", 10);
-    Expect(DrainAll() == "robot.stand()\r\n>>> ", "stand echoes in normal");
-    Expect(RigReplMotionNow().effect == kRigEffectStand, "stand effect");
+    Feed("print(3)\n", 10);
+    Expect(DrainAll() == "print(3)\r\n3\r\n>>> ", "normal line runs python");
 
-    Feed("robot.forward(80)\n", 20);
-    Expect(RigReplMotionNow().vx == 176.0f, "forward 80 is vx 176");
     Feed(std::string("\x03", 1), 30);
     Expect(DrainAll().find("KeyboardInterrupt\r\n>>> ") != std::string::npos, "ctrl-c text");
     Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().vyaw == 0.0f &&
                RigReplMotionNow().action_id == 0,
-           "ctrl-c stops motion");
+           "ctrl-c leaves motion stopped");
     RigReplTick(5020);
-    Expect(RigReplMotionNow().vx == 0.0f, "ctrl-c stays stopped at the old deadline");
+    Expect(RigReplMotionNow().vx == 0.0f, "ctrl-c stays stopped");
 }
 
 void TestSilentAndErrors() {
     RigReplReset();
     RigReplSetNotifyMax(20);
-    Feed("from rig import Robot\n", 0);
-    Expect(DrainAll() == "from rig import Robot\r\n>>> ", "import rig is silent");
     Feed("import time\n", 0);
     Expect(DrainAll() == "import time\r\n>>> ", "import time is silent");
+    Feed("from rig import Robot\n", 0);
+    std::string rig = DrainAll();
+    Expect(rig.find("ImportError: no module named 'rig'") != std::string::npos, "import rig is an error");
+    Expect(rig.find(">>> ") != std::string::npos, "import rig returns to the prompt");
     Feed("robot = Robot()\n", 0);
-    Expect(DrainAll() == "robot = Robot()\r\n>>> ", "robot ctor is silent");
+    Expect(DrainAll().find("NameError: name 'Robot' isn't defined") != std::string::npos,
+           "Robot is not defined in this cut");
     Feed("\n", 0);
     Expect(DrainAll().empty(), "empty line does nothing");
     Feed("  \n", 0);
     Expect(DrainAll().empty(), "blank line does nothing");
     Feed("nope\n", 0);
-    Expect(DrainAll() == "nope\r\nNotImplementedError: spike\r\n>>> ", "unknown line");
-
-    Feed("robot.forward(5000)\n", 0);
-    Expect(DrainAll() == "robot.forward(5000)\r\nNotImplementedError: spike\r\n>>> ",
-           "forward 5000 rejected");
-    Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().forward_applies == 0,
-           "forward 5000 does not move");
-    Feed("robot.forward(-1)\n", 0);
-    Expect(DrainAll().find("NotImplementedError: spike\r\n") != std::string::npos,
-           "forward -1 rejected");
-    Expect(RigReplMotionNow().forward_applies == 0, "forward -1 does not move");
-    Feed("robot.forward(x)\n", 0);
-    Expect(DrainAll().find("NotImplementedError: spike\r\n") != std::string::npos,
-           "forward x rejected");
-    Expect(RigReplMotionNow().forward_applies == 0, "forward x does not move");
-
-    Feed("robot.forward(100)\n", 0);
-    Expect(RigReplMotionNow().vx == 220.0f && RigReplMotionNow().forward_applies == 1,
-           "forward 100 is vx 220");
-    Feed("robot.forward(101)\n", 0);
-    Expect(DrainAll().find("NotImplementedError: spike\r\n") != std::string::npos,
-           "forward 101 rejected");
-    Expect(RigReplMotionNow().forward_applies == 1 && RigReplMotionNow().vx == 220.0f,
-           "forward 101 does not replace vx 220");
+    Expect(DrainAll().find("NameError: name 'nope' isn't defined") != std::string::npos, "unknown name");
 }
 
-void TestForwardDeadlineAndDisconnect() {
-    RigReplReset();
-    Feed("robot.forward(80)\n", 1000);
-    Expect(RigReplMotionNow().vx == 176.0f, "forward armed");
-    Expect(RigReplMotionNow().control_mode == 0 && RigReplMotionNow().motor_speed == 0 &&
-               RigReplMotionNow().action_id == 0,
-           "forward clears action and mode");
-    RigReplTick(5999);
-    Expect(RigReplMotionNow().vx == 176.0f, "still moving at 4999 ms");
-    RigReplTick(6000);
-    Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().vyaw == 0.0f,
-           "forward stops at 5000 ms");
-
-    RigReplReset();
-    Feed("robot.forward(80)\n", 0);
-    RigReplOnDisconnect();
-    Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().effect == kRigEffectHalt,
-           "disconnect stops motion");
-    RigReplTick(5000);
-    Expect(RigReplMotionNow().vx == 0.0f, "disconnect stays stopped at the deadline");
-
+void TestDisconnectAndSoftReboot() {
     RigReplReset();
     RigReplOnDisconnect();
     Expect(RigReplMotionNow().effect == kRigEffectNone && RigReplMotionNow().seq == 0,
@@ -248,11 +200,11 @@ void TestForwardDeadlineAndDisconnect() {
 void TestPasteOrderAndMemory() {
     RigReplReset();
     Feed(std::string("\x05", 1), 0);
-    Feed("robot.forward(80)\nrobot.stop()\n", 0);
+    Feed("print(1)\nprint(2)\n", 0);
     Feed(std::string("\x04", 1), 0);
-    Expect(RigReplMotionNow().forward_applies == 1, "forward ran once before stop");
-    Expect(RigReplMotionNow().effect == kRigEffectStop && RigReplMotionNow().vx == 0.0f,
-           "stop runs after forward");
+    std::string ran = DrainAll();
+    Expect(ran.find("1\r\n") != std::string::npos && ran.find("2\r\n") != std::string::npos,
+           "paste runs both lines in order");
 
     RigReplReset();
     Feed(std::string("\x05", 1), 0);
@@ -264,27 +216,23 @@ void TestPasteOrderAndMemory() {
 
     RigReplReset();
     Feed(std::string("\x05", 1), 0);
-    Feed("robot.forward(80)\n", 0);
+    Feed("print(987654)\n", 0);
     Feed(std::string("\x03", 1), 0);
-    Expect(RigReplMotionNow().forward_applies == 0 && RigReplMotionNow().vx == 0.0f,
-           "ctrl-c in paste does not run the buffered forward");
-    Expect(DrainAll().find("KeyboardInterrupt\r\n>>> ") != std::string::npos,
-           "ctrl-c in paste returns to the prompt");
-    Feed("robot.forward(1)\n", 0);
-    Expect(RigReplMotionNow().forward_applies == 1, "repl accepts commands after memory error");
+    std::string cut = DrainAll();
+    Expect(cut.find("987654\r\n") == std::string::npos, "ctrl-c in paste does not run the buffer");
+    Expect(cut.find("KeyboardInterrupt\r\n>>> ") != std::string::npos, "ctrl-c in paste returns to the prompt");
+    Feed("print(3)\n", 0);
+    Expect(DrainAll().find("3\r\n") != std::string::npos, "repl accepts commands after memory error");
 }
 
 void TestExecuteSequenceChunks() {
     std::string bytes = ExecuteBytes();
     std::string whole = Run(bytes, bytes.size(), 0);
     Expect(whole == kExecuteOut, "execute sequence output");
-    Expect(RigReplMotionNow().forward_applies == 1 && RigReplMotionNow().vx == 176.0f,
-           "execute sequence forwards once at vx 176");
 
     for (size_t cut = 1; cut < bytes.size(); ++cut) {
         std::string out = RunSplit(bytes, cut, 0);
-        if (out != kExecuteOut || RigReplMotionNow().forward_applies != 1 ||
-            RigReplMotionNow().vx != 176.0f) {
+        if (out != kExecuteOut) {
             Expect(false, "execute sequence split");
             std::cout << "cut " << cut << "\n";
             return;
@@ -293,13 +241,9 @@ void TestExecuteSequenceChunks() {
     Expect(true, "execute sequence every split");
 
     std::string one = Run(bytes, 1, 0);
-    Expect(one == kExecuteOut && RigReplMotionNow().forward_applies == 1 &&
-               RigReplMotionNow().vx == 176.0f,
-           "execute sequence one-byte chunks");
+    Expect(one == kExecuteOut, "execute sequence one-byte chunks");
     std::string twenty = Run(bytes, 20, 0);
-    Expect(twenty == kExecuteOut && RigReplMotionNow().forward_applies == 1 &&
-               RigReplMotionNow().vx == 176.0f,
-           "execute sequence 20-byte chunks");
+    Expect(twenty == kExecuteOut, "execute sequence 20-byte chunks");
 }
 
 void TestUtf8Chunks() {
@@ -353,17 +297,47 @@ void TestLogHidesCode() {
            "log does not contain the code");
 }
 
+int64_t g_clock = 0;
+int g_second = 0;
+
+void DelaySecond(int64_t ms, void*) {
+    g_clock += ms;
+    if (ms > 0 && g_second == 0) {
+        g_second = 1;
+        std::string bytes;
+        bytes.push_back('\x05');
+        bytes += "print(1)\n";
+        bytes.push_back('\x04');
+        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), g_clock);
+    }
+}
+
+void TestSecondCtrlD() {
+    g_clock = 0;
+    g_second = 0;
+    RigReplReset();
+    RigPySetClock(nullptr, DelaySecond, nullptr);
+    Feed(std::string("\x05", 1), 0);
+    Feed("import time\ntime.sleep(10)\n", 0);
+    Feed(std::string("\x04", 1), 0);
+    std::string out = DrainAll();
+    Expect(out.find("OSError: script en ejecuci\xc3\xb3n\r\n") != std::string::npos,
+           "second ctrl-d while a script runs");
+    RigPySetClock(nullptr, nullptr, nullptr);
+}
+
 }  // namespace
 
 int main() {
     TestUuids();
     TestConnectPasteAndInterrupt();
     TestSilentAndErrors();
-    TestForwardDeadlineAndDisconnect();
+    TestDisconnectAndSoftReboot();
     TestPasteOrderAndMemory();
     TestExecuteSequenceChunks();
     TestUtf8Chunks();
     TestLogHidesCode();
+    TestSecondCtrlD();
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

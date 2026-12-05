@@ -24,6 +24,7 @@ struct RigReplMotion {
 };
 
 void RigReplReset();
+void RigReplSetFlush(void (*fn)(void* user), void* user);
 void RigReplSetNotifyMax(size_t max_bytes);
 void RigReplSetLog(void (*fn)(const char* line, void* user), void* user);
 void RigReplOnConnect();
