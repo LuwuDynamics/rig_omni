@@ -23,6 +23,10 @@
 
 #define TAG "Application"
 
+namespace {
+PublishedIdleChannel idle_open_channel;
+}
+
 #if CONFIG_BOARD_TYPE_TARS
 // TARS carries its own cloned voice pack.  Keep the common locale prompts for
 // every other board, but never fall back to zh-CN prompts in a TARS build.
@@ -1303,10 +1307,12 @@ void Application::ArmSessionRetry() {
 }
 
 void Application::IdleOpenTask(void* arg) {
-    auto* self = static_cast<Application*>(arg);
+    auto* published = static_cast<PublishedIdleChannel*>(arg);
+    Application* self = published->app;
+    Protocol* channel = published->channel;
     bool opened = false;
-    if (self->protocol_) {
-        opened = self->protocol_->OpenAudioChannel();
+    if (channel != nullptr) {
+        opened = channel->OpenAudioChannel();
     }
     self->Schedule([self, opened]() {
         self->opening_idle_session_.store(false);
@@ -1380,7 +1386,8 @@ void Application::MaintainIdleSession() {
             session_retry_wait_--;
         }
         opening_idle_session_.store(true);
-        if (xTaskCreate(IdleOpenTask, "idle_open", 8192, this, 2, &idle_open_task_) != pdPASS) {
+        idle_open_channel = PublishIdleChannel(this, protocol_.get());
+        if (xTaskCreate(IdleOpenTask, "idle_open", 8192, &idle_open_channel, 2, &idle_open_task_) != pdPASS) {
             opening_idle_session_.store(false);
             idle_open_task_ = nullptr;
             ArmSessionRetry();

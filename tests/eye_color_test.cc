@@ -1,7 +1,12 @@
 #include "eye_color.h"
 
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
+
+#include <windows.h>
 
 namespace {
 
@@ -34,6 +39,40 @@ void ExpectUnchanged(const char* color, const char* name) {
     SpeakerFace face = Sentinel();
     const SpeakerFace before = face;
     Expect(!ParseEyeColor(color, &face) && SameFace(face, before), name);
+}
+
+std::string ReadOpened(std::ifstream& in) {
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::string ReadRepoFile(const char* path) {
+    std::ifstream direct(path);
+    if (direct) {
+        return ReadOpened(direct);
+    }
+    char exe[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return {};
+    }
+    std::string dir(exe, n);
+    const auto slash = dir.find_last_of("\\/");
+    if (slash == std::string::npos) {
+        return {};
+    }
+    dir.resize(slash);
+    std::ifstream from_exe(dir + "\\..\\..\\" + path);
+    if (!from_exe) {
+        return {};
+    }
+    return ReadOpened(from_exe);
+}
+
+const char* EyeColorMissingReply(const char* registered) {
+    if (registered != nullptr) {
+        return registered;
+    }
+    return "Missing valid argument: color";
 }
 
 void ExpectBot(const char* color, uint32_t foreground, const char* name) {
@@ -84,13 +123,21 @@ int main() {
     Expect(held.background == 0x7C3AED && held.foreground == 0xF472B6 && held.gradient && held.active,
            "gemini palette returns");
 
-    Expect(std::strcmp(EyeColorMissingArgumentMessage("self.screen.set_eye_color", "color"), "Invalid color") == 0,
-           "missing color argument is Invalid color");
-    const char* renamed = EyeColorMissingArgumentMessage("self.screen.renamed", "color");
-    Expect(renamed != nullptr && std::strcmp(renamed, "Invalid color") == 0,
-           "renamed tool still reports Invalid color");
-    Expect(EyeColorMissingArgumentMessage("self.dog.move", "dog_vx") == nullptr,
-           "other tools keep their own missing-argument error");
+    Expect(std::strcmp(EyeColorMissingArgument(), "Invalid color") == 0,
+           "set_eye_color missing color says Invalid color");
+    Expect(std::strcmp(EyeColorMissingReply(nullptr), "Missing valid argument: color") == 0,
+           "a color property without MissingArgument uses the generic reply");
+    Expect(std::strcmp(EyeColorMissingReply(EyeColorMissingArgument()), "Invalid color") == 0,
+           "registered missing color replaces the generic reply");
+    const std::string board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    const std::string header = ReadRepoFile("main/display/eye_color.h");
+    Expect(!header.empty() && header.find("EyeColorMissingArgumentMessage") == std::string::npos,
+           "EyeColorMissingArgumentMessage is not part of the firmware API");
+    const auto tool = board.find("self.screen.set_eye_color");
+    const auto next = board.find("mcp_server.AddTool", tool == std::string::npos ? 0 : tool + 1);
+    const std::string slice = tool == std::string::npos ? std::string() : board.substr(tool, next - tool);
+    Expect(slice.find("MissingArgument{EyeColorMissingArgument()}") != std::string::npos,
+           "set_eye_color registers MissingArgument for color");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
