@@ -48,6 +48,7 @@ public:
     virtual bool SetEnabled(bool enabled) override;
     virtual bool IsEnabled() const override;
     virtual bool Capture() override;
+    bool CopyRgb565(uint8_t* dst, size_t cap, size_t* out_len, int* width, int* height);
     virtual void ReleaseFrame() override;
     virtual bool SetHMirror(bool enabled) override;
     virtual bool SetVFlip(bool enabled) override;

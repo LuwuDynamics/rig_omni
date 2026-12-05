@@ -823,6 +823,13 @@ bool gamepad_forget() {
     return true;
 }
 
+bool gamepad_connected() {
+    if (g_suspended.load()) {
+        return false;
+    }
+    return g_conn.load() != BLE_HS_CONN_HANDLE_NONE;
+}
+
 void gamepad_remote_set(bool enabled) {
     g_suspended = enabled;
     if (enabled) {
@@ -875,6 +882,10 @@ bool gamepad_forget() {
 
 void gamepad_remote_set(bool enabled) {
     (void)enabled;
+}
+
+bool gamepad_connected() {
+    return false;
 }
 
 void gamepad_boot() {}

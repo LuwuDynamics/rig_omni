@@ -32,8 +32,18 @@
 #include "robot_action.h"
 #include "imu.h"
 #include "dog_move.h"
+#include "rig_host.h"
+#include "rig_module.h"
+#include "rig_py.h"
 
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include <cstring>
+#include <string_view>
+
+class PuppyRigHost;
+class PuppyBoard;
+void InstallPuppyRig(PuppyBoard* board);
 
 #define TAG "PUPPY"
 
@@ -42,6 +52,7 @@ static constexpr int kLongPressResetMs = 3000;
 static constexpr int kLongPressShowEmotionMs = 1000;  // 长按1秒后显示表情
 
 class PuppyBoard : public WifiBoard {
+    friend class PuppyRigHost;
 private:
     Button boot_button_;
     emote::EmoteDisplay* display_ = nullptr;  // AAF动画显示
@@ -284,16 +295,15 @@ private:
         });
     }
 
-    void SetDogSpeed(int dog_vx, int dog_vyaw, int time) {
+    bool SetDogSpeed(int dog_vx, int dog_vyaw, int time) {
         ESP_LOGI(TAG, "SetDogSpeed: vx=%d, vyaw=%d, time=%d", dog_vx, dog_vyaw, time);
-        control_mode = 0;
-        motor_speed = 0;
         int64_t now_ms = esp_timer_get_time() / 1000;
-        // 底层正 vyaw 实际驱动右转，而工具约定“左转正值”，故取反使转向方向与描述一致（仅影响语音/LLM 路径，不影响蓝牙）
-        DogMoveSample sample = DogMoveCommand(now_ms, int(2.2 * dog_vx), int(-2.8 * dog_vyaw), time);
-        vx = sample.vx;
-        vyaw = sample.vyaw;
+        const char* blocked = rig_tool_dog_move(dog_vx, dog_vyaw, time, now_ms, &vx, &vyaw, &control_mode, &motor_speed);
+        if (blocked != nullptr) {
+            return false;
+        }
         ESP_LOGI(TAG, "SetDogSpeed: done");
+        return true;
     }
 
     void Calibrate(int mode) {
@@ -372,7 +382,9 @@ private:
                 int dog_vx = properties["dog_vx"].value<int>();
                 int dog_vyaw = properties["dog_vyaw"].value<int>();
                 int time = properties["time"].value<int>();
-                SetDogSpeed(dog_vx, dog_vyaw, time);
+                if (!SetDogSpeed(dog_vx, dog_vyaw, time)) {
+                    throw std::runtime_error(rig_blocks_message());
+                }
                 return true;
             });
 
@@ -391,7 +403,10 @@ private:
             "执行打招呼动作 / Wave hello",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Wave_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Wave_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -400,7 +415,10 @@ private:
             "执行撒娇动作 / Act cute",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Naughty_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Naughty_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -409,7 +427,10 @@ private:
             "执行前后运动动作 / Swing back and forth",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Swing_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Swing_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -418,7 +439,10 @@ private:
             "执行祈求/抬头动作 / Look up",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Lookup_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Lookup_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -427,7 +451,10 @@ private:
             "执行左右摇摆动作 / Roll side to side",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Rolling_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Rolling_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -436,7 +463,10 @@ private:
             "执行懊悔/生气动作 / Show anger",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Angry_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Angry_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -445,7 +475,10 @@ private:
             "执行游泳动作 / Swimming motion",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Swimming_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Swimming_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -454,7 +487,10 @@ private:
             "执行撒尿动作 / Pee action",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Pee_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Pee_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -463,7 +499,10 @@ private:
             "执行伸懒腰动作 / Stretch",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Stretch_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Stretch_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -472,7 +511,10 @@ private:
             "执行上下蹲起动作 / Bounce up and down",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Bouncing_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Bouncing_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -481,7 +523,10 @@ private:
             "执行摇头晃脑动作 / Shake head",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Shaking_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Shaking_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -490,7 +535,10 @@ private:
             "执行坐下动作 / Sit down",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Sit_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Sit_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -499,7 +547,10 @@ private:
             "执行挠痒动作 / Scratch",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Scratch_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Scratch_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -508,7 +559,10 @@ private:
             "执行抱抱动作 / Hug",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                Action_ID = Hug_ID;
+                const char* blocked = rig_tool_action(&Action_ID, Hug_ID);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -517,9 +571,14 @@ private:
             "执行复位动作 / Reset to standing",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
+                int applied = 0;
+                const char* blocked = rig_tool_gate(&applied);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 DogMoveCancel();
                 Clear_State(2);
-                vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
+                vTaskDelay(pdMS_TO_TICKS(1000));
                 return true;
             });
 
@@ -529,6 +588,11 @@ private:
                 Property("flag", kPropertyTypeInteger, 0, 1),
             }), [this](const PropertyList& properties) -> ReturnValue {
                 int flag = properties["flag"].value<int>();
+                int applied = 0;
+                const char* blocked = rig_tool_gate(&applied);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 set_action_loop_flag(flag);
                 return true;
             });
@@ -544,7 +608,12 @@ private:
                     ESP_LOGE(TAG, "Invalid mode value: %d", modeValue);
                     return false;
                 }
-                ControlLaser(static_cast<GpioMode>(modeValue));
+                int applied = -1;
+                const char* blocked = rig_tool_laser(modeValue, &applied);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
+                ControlLaser(static_cast<GpioMode>(applied));
                 return true;
             });
 
@@ -564,6 +633,11 @@ private:
                 float a4 = float(properties["angle4"].value<int>());
                 float a5 = float(properties["angle5"].value<int>());
                 int time = properties["time"].value<int>();
+                int applied = 0;
+                const char* blocked = rig_tool_gate(&applied);
+                if (blocked != nullptr) {
+                    throw std::runtime_error(blocked);
+                }
                 SetAngle(a1, a2, a3, a4, a5, time);
                 return true;
             });
@@ -599,6 +673,8 @@ private:
                     }
                     return std::string("蓝牙遥控模式已经开启");
                 } else {
+                    RigPyInterrupt();
+                    rig_script_end();
                     if (ble_remote_is_running()) {
                         ble_remote_deinit();
                         ESP_LOGI(TAG, "BLE remote control stopped");
@@ -688,6 +764,7 @@ public:
             vTaskDelete(NULL);
         }, "motor_rx_task", 4096, this, 5, &motor_rx_task_handle_, 1);
         ESP_LOGI(TAG, "Robot control tasks created");
+        InstallPuppyRig(this);
     }
 
     virtual AudioCodec* GetAudioCodec() override {
@@ -847,5 +924,253 @@ public:
                "2S 锂电池供电(6.6V-8.4V)";
     }
 };
+
+class PuppyRigHost : public RigHost {
+public:
+    explicit PuppyRigHost(PuppyBoard* board) : board_(board) {}
+
+    void Move(float command_vx, float command_vyaw) override {
+        control_mode = 0;
+        motor_speed = 0;
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        DogMoveSample sample = DogMoveCommand(now_ms, command_vx, command_vyaw, 0);
+        vx = sample.vx;
+        vyaw = sample.vyaw;
+    }
+
+    void CancelMove() override {
+        DogMoveCancel();
+        vx = 0;
+        vyaw = 0;
+    }
+
+    void Settle() override {
+        CancelMove();
+        gpio_set_level(LASER_GPIO, 0);
+        if (board_->display_ != nullptr) {
+            board_->display_->SetEmotion("neutral");
+            board_->display_->SetPreviewRgb565(nullptr, 0, 0, 0);
+        }
+    }
+
+    void Stand() override { Clear_State(2); }
+
+    void Relax() override { EnableAllMotor(0); }
+
+    void Reset() override {
+        DogMoveCancel();
+        Clear_State(2);
+        vx = 0;
+        vyaw = 0;
+    }
+
+    void StartAction(int id) override {
+        ACTION_DONE = 0;
+        Action_ID = static_cast<uint8_t>(id);
+    }
+
+    bool ActionDone() override { return ACTION_DONE == 1; }
+
+    void ShowLoop(bool on) override { set_action_loop_flag(on ? 1 : 0); }
+
+    void SetAngles(float a1, float a2, float a3, float a4, float a5) override {
+        set_motor_angle(a1, a2, a3, a4, a5);
+    }
+
+    void SetLegs(int p1, int p2, int p3, int p4, int p5) override { set_motor_pos(p1, p2, p3, p4, p5); }
+
+    void ServoSet(int id, int pos) override {
+        if (id < 1 || id > MOTOR_NUM) {
+            return;
+        }
+        motor[id - 1].DesPos = static_cast<short>(motor[id - 1].ZeroPos + pos);
+    }
+
+    void ServoEnable(int id, bool on) override { EnableMotor(static_cast<uint8_t>(id), on ? 1 : 0); }
+
+    void ServoRead(int id, int* des, int* fb, int* zero) override {
+        if (id < 1 || id > MOTOR_NUM) {
+            return;
+        }
+        ReadMotorState(static_cast<uint8_t>(id));
+        *des = motor[id - 1].DesPos;
+        *fb = motor[id - 1].FbPos;
+        *zero = motor[id - 1].ZeroPos;
+    }
+
+    void Imu(float out[8]) override {
+        imu_read_once();
+        out[0] = roll;
+        out[1] = pitch;
+        out[2] = yaw;
+        out[3] = accel_x;
+        out[4] = accel_y;
+        out[5] = accel_z;
+        out[6] = pit_gyro;
+        out[7] = dq;
+    }
+
+    void SetEmotion(const char* name) override {
+        if (board_->display_ != nullptr && name != nullptr) {
+            board_->display_->SetEmotion(name);
+        }
+    }
+
+    void Play(const char* name) override {
+        if (name == nullptr) {
+            return;
+        }
+        std::string_view (*fn)() = nullptr;
+        if (std::strcmp(name, "woof") == 0) fn = Lang::Sounds::OGG_WOOF;
+        else if (std::strcmp(name, "activation") == 0) fn = Lang::Sounds::OGG_ACTIVATION;
+        else if (std::strcmp(name, "activation_error") == 0) fn = Lang::Sounds::OGG_ACTIVATION_ERROR;
+        else if (std::strcmp(name, "calibration_enter") == 0) fn = Lang::Sounds::OGG_CALIBRATION_ENTER;
+        else if (std::strcmp(name, "calibration_exit") == 0) fn = Lang::Sounds::OGG_CALIBRATION_EXIT;
+        else if (std::strcmp(name, "close_aec") == 0) fn = Lang::Sounds::OGG_CLOSE_AEC;
+        else if (std::strcmp(name, "connect_error") == 0) fn = Lang::Sounds::OGG_CONNECT_ERROR;
+        else if (std::strcmp(name, "connecting") == 0) fn = Lang::Sounds::OGG_CONNECTING;
+        else if (std::strcmp(name, "enter_remote") == 0) fn = Lang::Sounds::OGG_ENTER_REMOTE;
+        else if (std::strcmp(name, "exclamation") == 0) fn = Lang::Sounds::OGG_EXCLAMATION;
+        else if (std::strcmp(name, "exit_remote") == 0) fn = Lang::Sounds::OGG_EXIT_REMOTE;
+        else if (std::strcmp(name, "hi") == 0) fn = Lang::Sounds::OGG_HI;
+        else if (std::strcmp(name, "low_battery") == 0) fn = Lang::Sounds::OGG_LOW_BATTERY;
+        else if (std::strcmp(name, "message_send") == 0) fn = Lang::Sounds::OGG_MESSAGE_SEND;
+        else if (std::strcmp(name, "open_aec") == 0) fn = Lang::Sounds::OGG_OPEN_AEC;
+        else if (std::strcmp(name, "over") == 0) fn = Lang::Sounds::OGG_OVER;
+        else if (std::strcmp(name, "pain") == 0) fn = Lang::Sounds::OGG_PAIN;
+        else if (std::strcmp(name, "popup") == 0) fn = Lang::Sounds::OGG_POPUP;
+        else if (std::strcmp(name, "success") == 0) fn = Lang::Sounds::OGG_SUCCESS;
+        else if (std::strcmp(name, "upgrade") == 0) fn = Lang::Sounds::OGG_UPGRADE;
+        else if (std::strcmp(name, "vibration") == 0) fn = Lang::Sounds::OGG_VIBRATION;
+        else if (std::strcmp(name, "welcome") == 0) fn = Lang::Sounds::OGG_WELCOME;
+        else if (std::strcmp(name, "wifi_success") == 0) fn = Lang::Sounds::OGG_WIFI_SUCCESS;
+        else if (std::strcmp(name, "wificonfig") == 0) fn = Lang::Sounds::OGG_WIFICONFIG;
+        if (fn != nullptr) {
+            Application::GetInstance().PlaySound(fn());
+        }
+    }
+
+    void SetVolume(int volume) override {
+        AudioCodec* codec = board_->GetAudioCodec();
+        if (codec != nullptr) {
+            codec->SetOutputVolume(volume);
+        }
+    }
+
+    void SetLaser(int on) override { gpio_set_level(LASER_GPIO, on ? 1 : 0); }
+
+    int LaserLevel() override { return gpio_get_level(LASER_GPIO) == 1 ? 1 : 0; }
+
+    bool CameraOk() override { return board_->camera_ != nullptr; }
+
+    bool Grab(int slot, int* width, int* height) override {
+        if (board_->camera_ == nullptr || slot < 1 || slot > 3) {
+            return false;
+        }
+        Slot& photo = slots_[slot - 1];
+        if (photo.data == nullptr) {
+            photo.data = static_cast<uint8_t*>(heap_caps_malloc(kPhotoBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            photo.cap = photo.data == nullptr ? 0 : kPhotoBytes;
+        }
+        if (photo.data == nullptr) {
+            return false;
+        }
+        bool turned_on = false;
+        if (!board_->camera_->IsEnabled()) {
+            if (!board_->camera_->SetEnabled(true)) {
+                return false;
+            }
+            turned_on = true;
+        }
+        size_t n = 0;
+        int w = 0;
+        int h = 0;
+        bool ok = board_->camera_->CopyRgb565(photo.data, photo.cap, &n, &w, &h);
+        if (turned_on) {
+            board_->camera_->SetEnabled(false);
+        }
+        if (!ok) {
+            return false;
+        }
+        photo.len = n;
+        photo.w = w;
+        photo.h = h;
+        photo.used = true;
+        if (width != nullptr) {
+            *width = w;
+        }
+        if (height != nullptr) {
+            *height = h;
+        }
+        return true;
+    }
+
+    bool HasPhoto(int slot) override { return slot >= 1 && slot <= 3 && slots_[slot - 1].used; }
+
+    void ShowPhoto(int slot) override {
+        if (!HasPhoto(slot) || board_->display_ == nullptr) {
+            return;
+        }
+        const Slot& photo = slots_[slot - 1];
+        board_->display_->SetPreviewRgb565(photo.data, photo.w, photo.h, photo.w * 2);
+    }
+
+    void PreviewFrame() override {
+        if (board_->camera_ == nullptr) {
+            return;
+        }
+        if (!board_->camera_->IsEnabled()) {
+            board_->camera_->SetEnabled(true);
+        }
+        board_->camera_->Capture();
+    }
+
+    void PreviewEnd() override {
+        if (board_->camera_ != nullptr && board_->camera_->IsEnabled()) {
+            board_->camera_->SetEnabled(false);
+        }
+        if (board_->display_ != nullptr) {
+            board_->display_->SetPreviewRgb565(nullptr, 0, 0, 0);
+        }
+    }
+
+    bool GamepadConnected() override { return gamepad_connected(); }
+
+private:
+    struct Slot {
+        uint8_t* data;
+        size_t cap;
+        size_t len;
+        int w;
+        int h;
+        bool used;
+        Slot() : data(nullptr), cap(0), len(0), w(0), h(0), used(false) {}
+    };
+
+    static constexpr size_t kPhotoBytes = 240 * 240 * 2;
+    PuppyBoard* board_;
+    Slot slots_[3];
+};
+
+void RigScriptBegin(void*) { rig_script_begin(); }
+
+void RigScriptEnd(void*) { rig_script_end(); }
+
+void RigRunning(bool running, void*) {
+    if (running) {
+        gamepad_remote_set(true);
+    } else if (!ble_remote_is_running()) {
+        gamepad_remote_set(false);
+    }
+}
+
+void InstallPuppyRig(PuppyBoard* board) {
+    static PuppyRigHost host(board);
+    RigModuleBind(&host);
+    RigModuleSetRunningHook(RigRunning, nullptr);
+    RigPyInit();
+    RigModuleRegister();
+    RigPySetScriptHooks(RigScriptBegin, RigScriptEnd, nullptr);
+}
 
 DECLARE_BOARD(PuppyBoard);

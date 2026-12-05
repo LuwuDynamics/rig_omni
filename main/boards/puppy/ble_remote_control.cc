@@ -27,9 +27,6 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-#include "robot.h"
-#include "robot_action.h"
-
 static const char* TAG = "BleRemote";
 
 // 蓝牙名称前缀（与 BluFi 保持一致）
@@ -54,14 +51,6 @@ static void ble_remote_advertise();
 static void ble_remote_on_sync();
 static void ble_remote_on_reset(int reason);
 static void ble_remote_host_task(void* param);
-
-/**
- * @brief 从协议值范围转换到实际值范围
- * 遥控协议: 0x00-0xFF 对应 min-max
- */
-static int from_order_range(uint8_t value, int min_val, int max_val) {
-    return min_val + (max_val - min_val) * value / 255;
-}
 
 /**
  * @brief GATT 特征访问回调
@@ -387,233 +376,6 @@ extern "C" void ble_remote_send(const uint8_t* data, size_t len) {
     }
 }
 
-/**
- * @brief 处理接收到的 BLE 数据
- * 遥控协议格式：55 00 LENGTH ORDER PAYLOAD... CHECKSUM 00 AA
- */
-extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
-    if (!data || len < 7) {
-        return;
-    }
-
-    // 查找帧头 55 00
-    size_t i = 0;
-    while (i + 1 < len && !(data[i] == 0x55 && data[i + 1] == 0x00)) {
-        ++i;
-    }
-    if (i + 1 >= len) {
-        return;
-    }
-
-    const uint8_t* frame = &data[i];
-    size_t remaining = len - i;
-    if (remaining < 7) {
-        return;
-    }
-
-    uint8_t length = frame[2];
-    if (length > remaining) {
-        return;  // 不完整帧
-    }
-
-    uint8_t order = frame[3];
-    const uint8_t* payload = &frame[4];
-    size_t payload_len = length - 7;
-    if (4 + payload_len + 3 > remaining) {
-        return;
-    }
-
-    uint8_t checksum = frame[4 + payload_len];
-    uint8_t tail0 = frame[4 + payload_len + 1];
-    uint8_t tail1 = frame[4 + payload_len + 2];
-
-    if (tail0 != 0x00 || tail1 != 0xAA) {
-        return;
-    }
-
-    // 校验和
-    uint32_t sum = length + order;
-    for (size_t j = 0; j < payload_len; ++j) {
-        sum += payload[j];
-    }
-    sum &= 0xFF;
-    if (checksum != (uint8_t)(0xFF - sum)) {
-        return;
-    }
-
-    // 处理读命令 (ORDER_READ = 0x02)
-    if (order == 0x02) {
-        if (payload_len < 1) return;
-        uint8_t addr = payload[0];
-        ESP_LOGI(TAG, "Read command: addr=0x%02X", addr);
-
-        uint8_t resp[32];
-        size_t resp_len = 0;
-
-        if (addr == 0x07) {
-            // 版本号
-            const char* version = "P-1.0.0";  // P for Puppy
-            size_t ver_len = strlen(version);
-
-            resp[0] = 0x55;
-            resp[1] = 0x00;
-            resp[2] = 8 + ver_len;
-            resp[3] = 0x12;  // READ_READBACK
-            resp[4] = addr;
-            memcpy(&resp[5], version, ver_len);
-
-            uint32_t s = resp[2] + resp[3] + resp[4];
-            for (size_t j = 0; j < ver_len; j++) s += resp[5 + j];
-            resp[5 + ver_len] = (uint8_t)(0xFF - (s & 0xFF));
-            resp[6 + ver_len] = 0x00;
-            resp[7 + ver_len] = 0xAA;
-            resp_len = 8 + ver_len;
-        } else if (addr == 0x01) {
-            // 电池电量
-            resp[0] = 0x55;
-            resp[1] = 0x00;
-            resp[2] = 8;
-            resp[3] = 0x12;
-            resp[4] = addr;
-            resp[5] = 100;  // TODO: 获取实际电量
-            uint32_t s = resp[2] + resp[3] + resp[4] + resp[5];
-            resp[6] = (uint8_t)(0xFF - (s & 0xFF));
-            resp[7] = 0x00;
-            resp[8] = 0xAA;
-            resp_len = 9;
-        } else if (addr == 0x02) {
-            // 工作状态：0x00 倒地, 0x01 正常
-            resp[0] = 0x55;
-            resp[1] = 0x00;
-            resp[2] = 8;
-            resp[3] = 0x12;
-            resp[4] = addr;
-            resp[5] = 0x01;  // 正常状态
-            uint32_t s = resp[2] + resp[3] + resp[4] + resp[5];
-            resp[6] = (uint8_t)(0xFF - (s & 0xFF));
-            resp[7] = 0x00;
-            resp[8] = 0xAA;
-            resp_len = 9;
-        } else {
-            // 其他地址返回 0
-            resp[0] = 0x55;
-            resp[1] = 0x00;
-            resp[2] = 8;
-            resp[3] = 0x12;
-            resp[4] = addr;
-            resp[5] = 0x00;
-            uint32_t s = resp[2] + resp[3] + resp[4] + resp[5];
-            resp[6] = (uint8_t)(0xFF - (s & 0xFF));
-            resp[7] = 0x00;
-            resp[8] = 0xAA;
-            resp_len = 9;
-        }
-
-        if (resp_len > 0) {
-            ble_remote_send(resp, resp_len);
-        }
-        return;
-    }
-
-    // 处理写命令 (0x00/0x01)
-    if (order != 0x00 && order != 0x01) {
-        return;
-    }
-
-    if (payload_len < 2) {
-        return;
-    }
-
-    uint8_t addr = payload[0];
-    uint8_t value = payload[1];
-
-    ESP_LOGI(TAG, "Write command: addr=0x%02X, value=0x%02X", addr, value);
-
-    // 距上次收到 0x32（旋转指令）的超时自动归零
-    // 小程序左右按按下发送 0x32，松手不发，必须靠超时来自动停转向
-    static uint32_t vyaw_last_ms = 0;
-    uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    if (addr != 0x32 && vyaw_last_ms != 0 && (now_ms - vyaw_last_ms) > 300) {
-        vyaw = 0.0f;
-        vyaw_last_ms = 0;
-    }
-    if (addr == 0x32) {
-        vyaw_last_ms = now_ms;
-    }
-
-    switch (addr) {
-        case 0x30: {
-            // 前后移动速度
-            int v = from_order_range(value, -100, 100);
-            vx = (float)(v * 2.2);  // 与 MCP 工具保持一致的缩放
-            control_mode = 0;
-            motor_speed = 0;  // 最快舵机速度，避免动作结束后motor_speed=1000导致步态异常
-            Action_ID = 0;    // 中断开机动画等正在运行的动作，让 move() 接管步态控制
-            ESP_LOGI(TAG, "Set vx=%d", v);
-            break;
-        }
-        case 0x32: {
-            // 旋转速度
-            int w = from_order_range(value, -100, 100);
-            vyaw = (float)(w * 2.8);  // 与 MCP 工具保持一致的缩放
-            control_mode = 0;
-            motor_speed = 0;  // 最快舵机速度
-            Action_ID = 0;    // 中断正在运行的动作，让 move() 接管步态控制
-            ESP_LOGI(TAG, "Set vyaw=%d", w);
-            break;
-        }
-        case 0x35: {
-            // 身体高度（暂不支持，忽略）
-            break;
-        }
-        case 0x3E: {
-            // 动作指令
-            uint8_t act = value;
-            ESP_LOGI(TAG, "Action command: %d", act);
-
-            if (act == 0x00 || act == 0xFF) {
-                // 停止动作，恢复默认姿态
-                Clear_State(2);
-            } else if (act <= ACTION_NUMBER) {
-                // 映射遥控协议动作 ID 到 Puppy 动作 ID
-                // 遥控协议: 1-左右摇摆, 2-高低起伏, 3-前进后退, 4-四方蛇形, 5-升降旋转, 6-圆周晃动
-                // Puppy: Wave, Naughty, Lookup, Swing, Rolling, Angry, Swimming...
-                static const uint8_t action_map[] = {
-                    0,           // 0: 无动作
-                    Swing_ID,    // 1: 左右摇摆 -> Swing
-                    Bouncing_ID, // 2: 高低起伏 -> Bouncing
-                    Naughty_ID,  // 3: 前进后退 -> Naughty
-                    Rolling_ID,  // 4: 四方蛇形 -> Rolling
-                    Shaking_ID,  // 5: 升降旋转 -> Shaking
-                    Swimming_ID, // 6: 圆周晃动 -> Swimming
-                };
-
-                uint8_t mapped_action = (act < sizeof(action_map)) ? action_map[act] : act;
-                Action_ID = mapped_action;
-                vx = 0.0f;
-                vyaw = 0.0f;
-                control_mode = 0;
-            }
-            break;
-        }
-        case 0x03: {
-            // 表演模式
-            if (value == 0x01) {
-                set_action_loop_flag(1);
-            } else {
-                set_action_loop_flag(0);
-            }
-            break;
-        }
-        case 0x04: {
-            // 标定模式（暂不支持通过BLE控制）
-            break;
-        }
-        default:
-            ESP_LOGW(TAG, "Unknown address: 0x%02X", addr);
-            break;
-    }
-}
 
 #else  // CONFIG_BT_NIMBLE_ENABLED
 
@@ -629,7 +391,5 @@ extern "C" bool ble_remote_is_running() {
 }
 
 extern "C" void ble_remote_send(const uint8_t* data, size_t len) {}
-
-extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {}
 
 #endif  // CONFIG_BT_NIMBLE_ENABLED

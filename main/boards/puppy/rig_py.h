@@ -69,11 +69,20 @@ void RigPyListPushInt(int64_t value);
 void RigPyListPushFloat(double value);
 void RigPyListPushStr(const char* data, size_t len);
 void RigPyReturnObject(void* ptr, const char* type_name);
+void RigPyReturnDict(void);
+void RigPyDictSetNone(const char* key);
+void RigPyDictSetBool(const char* key, bool value);
+void RigPyDictSetInt(const char* key, int64_t value);
+void RigPyDictSetFloat(const char* key, double value);
+void RigPyDictSetStr(const char* key, const char* data, size_t len);
+const char* RigPyArgKey(int index);
 void RigPyRaise(const char* type_name, const char* message);
+void RigPySetScriptHooks(void (*begin)(void* user), void (*end)(void* user), void* user);
 
 typedef void (*RigPyFn)(void* user);
 void RigPyRegisterFn(const char* module, const char* name, RigPyFn fn, void* user);
 void RigPyRegisterMethod(const char* type_name, const char* method, RigPyFn fn, void* user);
+void RigPyRegisterAttr(const char* type_name, const char* name, RigPyFn fn, void* user);
 
 #ifdef __cplusplus
 }
