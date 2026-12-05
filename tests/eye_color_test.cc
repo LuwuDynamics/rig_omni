@@ -6,6 +6,8 @@
 #include <iterator>
 #include <string>
 
+#include <windows.h>
+
 namespace {
 
 int failures = 0;
@@ -39,12 +41,31 @@ void ExpectUnchanged(const char* color, const char* name) {
     Expect(!ParseEyeColor(color, &face) && SameFace(face, before), name);
 }
 
+std::string ReadOpened(std::ifstream& in) {
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 std::string ReadRepoFile(const char* path) {
-    std::ifstream in(path);
-    if (!in) {
+    std::ifstream direct(path);
+    if (direct) {
+        return ReadOpened(direct);
+    }
+    char exe[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
         return {};
     }
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::string dir(exe, n);
+    const auto slash = dir.find_last_of("\\/");
+    if (slash == std::string::npos) {
+        return {};
+    }
+    dir.resize(slash);
+    std::ifstream from_exe(dir + "\\..\\..\\" + path);
+    if (!from_exe) {
+        return {};
+    }
+    return ReadOpened(from_exe);
 }
 
 const char* EyeColorMissingReply(const char* registered) {
@@ -110,7 +131,7 @@ int main() {
            "registered missing color replaces the generic reply");
     const std::string board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
     const std::string header = ReadRepoFile("main/display/eye_color.h");
-    Expect(header.find("EyeColorMissingArgumentMessage") == std::string::npos,
+    Expect(!header.empty() && header.find("EyeColorMissingArgumentMessage") == std::string::npos,
            "EyeColorMissingArgumentMessage is not part of the firmware API");
     const auto tool = board.find("self.screen.set_eye_color");
     const auto next = board.find("mcp_server.AddTool", tool == std::string::npos ? 0 : tool + 1);

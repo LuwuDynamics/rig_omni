@@ -7,6 +7,8 @@
 #include <iterator>
 #include <string>
 
+#include <windows.h>
+
 namespace {
 
 int failures = 0;
@@ -20,12 +22,31 @@ void Expect(BridgeControl actual, BridgeControl expected, const char* name) {
     failures++;
 }
 
+std::string ReadOpened(std::ifstream& in) {
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 std::string ReadRepoFile(const char* path) {
-    std::ifstream in(path);
-    if (!in) {
+    std::ifstream direct(path);
+    if (direct) {
+        return ReadOpened(direct);
+    }
+    char exe[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
         return {};
     }
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::string dir(exe, n);
+    const auto slash = dir.find_last_of("\\/");
+    if (slash == std::string::npos) {
+        return {};
+    }
+    dir.resize(slash);
+    std::ifstream from_exe(dir + "\\..\\..\\" + path);
+    if (!from_exe) {
+        return {};
+    }
+    return ReadOpened(from_exe);
 }
 
 void Expect(bool condition, const char* name) {
@@ -92,9 +113,10 @@ int main() {
     const std::string prefix = task == std::string::npos || schedule == std::string::npos
                                    ? std::string()
                                    : application.substr(task, schedule - task);
-    Expect(prefix.find("OpenAudioChannel") != std::string::npos && prefix.find("protocol_") == std::string::npos,
+    Expect(!application.empty() && prefix.find("OpenAudioChannel") != std::string::npos &&
+               prefix.find("protocol_") == std::string::npos,
            "IdleOpenTask opens the published channel and does not read protocol_");
-    Expect(application.find("PublishIdleChannel(") != std::string::npos,
+    Expect(!application.empty() && application.find("PublishIdleChannel(") != std::string::npos,
            "MaintainIdleSession publishes the channel before the idle open task");
 
     if (failures != 0) {
