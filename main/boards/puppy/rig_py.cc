@@ -3572,6 +3572,9 @@ int KindOf(const Val& v) {
     if (v.kind == Vk::Bool) {
         return kRigPyBool;
     }
+    if (v.kind == Vk::Int && v.text == "obj") {
+        return kRigPyObject;
+    }
     if (v.kind == Vk::Int) {
         return kRigPyInt;
     }
@@ -3589,9 +3592,6 @@ int KindOf(const Val& v) {
     }
     if (v.kind == Vk::Dict) {
         return kRigPyDict;
-    }
-    if (v.kind == Vk::Int && v.text == "obj") {
-        return kRigPyObject;
     }
     return kRigPyNone;
 }

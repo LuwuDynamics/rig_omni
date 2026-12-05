@@ -27,11 +27,22 @@ void* log_user = nullptr;
 void (*flush_fn)(void* user) = nullptr;
 void* flush_user = nullptr;
 
+void AppendPending(const char* data, size_t len) {
+    if (data == nullptr || len == 0 || pending.size() >= kRigReplPendingCap) {
+        return;
+    }
+    size_t room = kRigReplPendingCap - pending.size();
+    if (len > room) {
+        len = room;
+    }
+    pending.append(data, len);
+}
+
 void OnPyWrite(const char* data, size_t len, void* user) {
     (void)user;
     {
         std::lock_guard<std::mutex> lock(pending_mu);
-        pending.append(data, len);
+        AppendPending(data, len);
     }
     if (flush_fn != nullptr) {
         flush_fn(flush_user);
@@ -42,7 +53,7 @@ void OnPyDone(void* user) {
     (void)user;
     {
         std::lock_guard<std::mutex> lock(pending_mu);
-        pending.append(">>> ");
+        AppendPending(">>> ", 4);
     }
     if (flush_fn != nullptr) {
         flush_fn(flush_user);
@@ -72,12 +83,14 @@ void Log(size_t bytes) {
 
 void Out(const char* text) {
     std::lock_guard<std::mutex> lock(pending_mu);
-    pending.append(text);
+    if (text != nullptr) {
+        AppendPending(text, std::strlen(text));
+    }
 }
 
 void Out(const std::string& text) {
     std::lock_guard<std::mutex> lock(pending_mu);
-    pending.append(text);
+    AppendPending(text.data(), text.size());
 }
 
 void Touch(int effect) {
@@ -233,12 +246,17 @@ void RigReplSetFlush(void (*fn)(void* user), void* user) {
     flush_user = user;
 }
 
+void RigReplDiscardPending() {
+    std::lock_guard<std::mutex> lock(pending_mu);
+    pending.clear();
+}
+
 void RigReplReset() {
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
     {
         std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
         pending.clear();
     }
     now_ms = 0;
@@ -260,11 +278,14 @@ void RigReplSetLog(void (*fn)(const char* line, void* user), void* user) {
 }
 
 void RigReplOnConnect() {
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
-    pending.clear();
-    Out(">>> ");
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
+        pending.clear();
+        AppendPending(">>> ", 4);
+    }
     Log(0);
 }
 
@@ -274,11 +295,16 @@ void RigReplOnSubscribe() {
 }
 
 void RigReplOnDisconnect() {
+    RigPyInterrupt();
     bool repl_move = motion.effect == kRigEffectForward || motion.effect == kRigEffectWave;
     DogMoveCancel();
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
+        pending.clear();
+    }
     if (repl_move) {
         motion.vx = 0.0f;
         motion.vyaw = 0.0f;

@@ -101,6 +101,7 @@ static void rig_blocks_flush_from_script(void* user) {
 
 static void rig_blocks_flush() {
     if (!g_accepting || g_conn_handle == BLE_HS_CONN_HANDLE_NONE || g_tx_handle == 0) {
+        RigReplDiscardPending();
         return;
     }
     uint8_t buf[244];
@@ -109,11 +110,13 @@ static void rig_blocks_flush() {
         struct os_mbuf* om = ble_hs_mbuf_from_flat(buf, n);
         if (om == nullptr) {
             ESP_LOGW(TAG, "notify alloc failed bytes=%u", static_cast<unsigned>(n));
+            RigReplDiscardPending();
             return;
         }
         int rc = ble_gatts_notify_custom(g_conn_handle, g_tx_handle, om);
         if (rc != 0) {
             ESP_LOGW(TAG, "notify failed rc=%d bytes=%u", rc, static_cast<unsigned>(n));
+            RigReplDiscardPending();
             return;
         }
     }

@@ -23,7 +23,10 @@ struct RigReplMotion {
     unsigned seq;
 };
 
+enum { kRigReplPendingCap = 4096 };
+
 void RigReplReset();
+void RigReplDiscardPending();
 void RigReplSetFlush(void (*fn)(void* user), void* user);
 void RigReplSetNotifyMax(size_t max_bytes);
 void RigReplSetLog(void (*fn)(const char* line, void* user), void* user);

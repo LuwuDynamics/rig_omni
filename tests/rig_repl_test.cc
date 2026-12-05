@@ -312,6 +312,39 @@ void DelaySecond(int64_t ms, void*) {
     }
 }
 
+void TestPendingCap() {
+    RigReplReset();
+    std::string src = "i = 0\nwhile i < 800:\n    print(\"0123456789\")\n    i = i + 1\n";
+    Feed(std::string("\x05", 1), 0);
+    Feed(src, 0);
+    Feed(std::string("\x04", 1), 0);
+    std::string out = DrainAll();
+    Expect(out.size() > 0 && out.size() <= static_cast<size_t>(kRigReplPendingCap),
+           "print flood stays inside the pending cap");
+}
+
+int g_disc = 0;
+
+void DelayDisconnect(int64_t ms, void*) {
+    if (ms > 0 && g_disc == 0) {
+        g_disc = 1;
+        RigReplOnDisconnect();
+    }
+}
+
+void TestDisconnectInterrupts() {
+    g_disc = 0;
+    RigReplReset();
+    RigPySetClock(nullptr, DelayDisconnect, nullptr);
+    Feed(std::string("\x05", 1), 0);
+    Feed("import time\ntime.sleep(10)\nprint(\"no\")\n", 0);
+    Feed(std::string("\x04", 1), 0);
+    std::string out = DrainAll();
+    Expect(out.find("KeyboardInterrupt") != std::string::npos, "disconnect interrupts the script");
+    Expect(out.find("no\r\n") == std::string::npos, "disconnect stops further prints");
+    RigPySetClock(nullptr, nullptr, nullptr);
+}
+
 void TestSecondCtrlD() {
     g_clock = 0;
     g_second = 0;
@@ -337,6 +370,8 @@ int main() {
     TestExecuteSequenceChunks();
     TestUtf8Chunks();
     TestLogHidesCode();
+    TestPendingCap();
+    TestDisconnectInterrupts();
     TestSecondCtrlD();
     if (failures != 0) {
         std::cout << failures << " failed\n";

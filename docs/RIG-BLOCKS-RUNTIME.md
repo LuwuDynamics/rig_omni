@@ -28,6 +28,8 @@ Ctrl-C (0x03) pone una bandera atómica. El intérprete la mira al empezar cada 
 
 Si el heap contado pasa de 32768 bytes, el script termina con `MemoryError`. El proceso sigue. El script siguiente empieza con el contador en cero.
 
+Al desconectarse el IDE, el REPL llama a `RigPyInterrupt` y vacía la salida pendiente. Esa salida vive en un `std::string` con tope de 4096 bytes (`kRigReplPendingCap`), distinto del heap del script. Si un notify no sale, el resto de esa salida se descarta. El tope evita que un `print` en bucle llene el heap de FreeRTOS.
+
 ## Registro
 
 `rig_py.h` registra módulos y funciones por nombre, y métodos de un tipo de objeto nativo. Los argumentos y el retorno pueden ser entero, flotante, cadena, booleano, lista, diccionario, bytes o `None`. `RigPyInterrupted` y `RigPyWaitMs` dejan que la función nativa vea Ctrl-C.

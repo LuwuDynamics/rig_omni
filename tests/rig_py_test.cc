@@ -102,6 +102,10 @@ void Falla(void*) {
     RigPyRaise("OSError", "no");
 }
 
+void Tipo(void*) {
+    RigPyReturnInt(RigPyArgKind(0));
+}
+
 }  // namespace
 
 int main() {
@@ -114,6 +118,7 @@ int main() {
     RigPyRegisterFn("fakemod", "abrir", Abrir, nullptr);
     RigPyRegisterFn("fakemod", "espera", Espera, nullptr);
     RigPyRegisterFn("fakemod", "falla", Falla, nullptr);
+    RigPyRegisterFn("fakemod", "tipo", Tipo, nullptr);
     RigPyRegisterMethod("fake_file", "leer", Leer, nullptr);
 
     ExpectOut("x = 0\nwhile x < 3:\n    print(x)\n    x = x + 1\n", "0\r\n1\r\n2\r\n", "while print");
@@ -200,8 +205,8 @@ int main() {
     ExpectOut("print(1)\n", "1\r\n", "next script after MemoryError");
 
     ExpectOut("import fakemod\nprint(fakemod.suma(2, 3))\nprint(fakemod.dice(\"hola\"))\n"
-              "o = fakemod.abrir()\nprint(o.leer(4).decode())\n",
-              "5\r\nhola\r\nabcd\r\n", "native module and object");
+              "o = fakemod.abrir()\nprint(o.leer(4).decode())\nprint(fakemod.tipo(o))\n",
+              "5\r\nhola\r\nabcd\r\n8\r\n", "native module and object");
     Exec("import missingmod\n");
     Expect(Has("ImportError: no module named 'missingmod'\r\n"), "unregistered module");
 
