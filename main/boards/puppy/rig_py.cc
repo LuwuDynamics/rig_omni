@@ -176,6 +176,13 @@ struct Meth {
     void* user;
 };
 
+struct Attr {
+    std::string type_name;
+    std::string name;
+    RigPyFn fn;
+    void* user;
+};
+
 struct Mod {
     std::string name;
     std::vector<int> natives;
@@ -224,8 +231,10 @@ std::vector<ObjObj> g_objs;
 std::vector<BoundObj> g_bounds;
 std::vector<Nat> g_natives;
 std::vector<Meth> g_methods;
+std::vector<Attr> g_attrs;
 std::vector<Mod> g_mods;
 std::vector<Val> g_argvals;
+std::vector<std::string> g_argkeys;
 Val g_ret;
 bool g_has_ret = false;
 void* g_self = nullptr;
@@ -238,6 +247,9 @@ void (*g_log)(const char*, void*) = nullptr;
 void* g_log_user = nullptr;
 void (*g_done)(void*) = nullptr;
 void* g_done_user = nullptr;
+void (*g_script_begin)(void*) = nullptr;
+void (*g_script_end)(void*) = nullptr;
+void* g_script_user = nullptr;
 void (*g_delay)(int64_t, void*) = nullptr;
 int64_t (*g_now)(void*) = nullptr;
 void* g_clock_user = nullptr;
@@ -730,12 +742,13 @@ std::vector<Val> ItemsOf(const Val& v) {
     return out;
 }
 
-Val CallNativeId(int id, const std::vector<Val>& args, void* self) {
+Val CallNativeId(int id, const std::vector<Val>& args, const std::vector<std::string>& keys, void* self) {
     if (id < 0 || id >= static_cast<int>(g_natives.size())) {
         Raise("TypeError", "bad native");
         return VNil();
     }
     g_argvals = args;
+    g_argkeys = keys;
     g_has_ret = false;
     g_ret = VNil();
     g_self = self;
@@ -743,6 +756,7 @@ Val CallNativeId(int id, const std::vector<Val>& args, void* self) {
     g_natives[id].fn(g_natives[id].user);
     g_self = nullptr;
     g_argvals.clear();
+    g_argkeys.clear();
     if (g_exc && !before) {
         return VNil();
     }
@@ -757,7 +771,7 @@ Val CallNativeId(int id, const std::vector<Val>& args, void* self) {
 
 Val CallBuiltin(Bi id, const std::vector<Val>& args);
 
-Val CallBound(int bound_id, const std::vector<Val>& args) {
+Val CallBound(int bound_id, const std::vector<Val>& args, const std::vector<std::string>& keys) {
     if (bound_id < 0 || bound_id >= static_cast<int>(g_bounds.size())) {
         Raise("TypeError", "bad method");
         return VNil();
@@ -773,12 +787,14 @@ Val CallBound(int bound_id, const std::vector<Val>& args) {
             return VNil();
         }
         g_argvals = args;
+        g_argkeys = keys;
         g_has_ret = false;
         g_ret = VNil();
         g_self = self;
         g_methods[b.native_id].fn(g_methods[b.native_id].user);
         g_self = nullptr;
         g_argvals.clear();
+        g_argkeys.clear();
         if (g_exc) {
             return VNil();
         }
@@ -976,6 +992,27 @@ Val AttrOf(const Val& obj, const std::string& name) {
             return VNil();
         }
         const std::string& type_name = g_objs[obj.idx].type_name;
+        void* ptr = g_objs[obj.idx].ptr;
+        for (size_t n = 0; n < g_attrs.size(); ++n) {
+            if (g_attrs[n].type_name == type_name && g_attrs[n].name == name) {
+                g_argvals.clear();
+                g_argkeys.clear();
+                g_has_ret = false;
+                g_ret = VNil();
+                g_self = ptr;
+                g_attrs[n].fn(g_attrs[n].user);
+                g_self = nullptr;
+                g_argvals.clear();
+                g_argkeys.clear();
+                if (g_exc) {
+                    return VNil();
+                }
+                if (!g_has_ret) {
+                    return VNil();
+                }
+                return g_ret;
+            }
+        }
         for (size_t n = 0; n < g_methods.size(); ++n) {
             if (g_methods[n].type_name == type_name && g_methods[n].name == name) {
                 BoundObj b;
@@ -1713,7 +1750,12 @@ Val EvalCall(const Expr& e) {
         return VNil();
     }
     std::vector<Val> args;
+    std::vector<std::string> argkeys;
     for (size_t n = 1; n < e.xs.size(); ++n) {
+        std::string key;
+        if (n - 1 < e.keys.size()) {
+            key = e.keys[n - 1];
+        }
         if (e.xs[n].kind == Ek::Gen) {
             const Expr& g = e.xs[n];
             Val iter = Eval(g.xs[1]);
@@ -1759,6 +1801,7 @@ Val EvalCall(const Expr& e) {
                 g_lists[id_list].items.push_back(elt);
             }
             args.push_back(VList(id_list));
+            argkeys.push_back(key);
             continue;
         }
         Val arg = Eval(e.xs[n]);
@@ -1766,17 +1809,24 @@ Val EvalCall(const Expr& e) {
             return VNil();
         }
         args.push_back(arg);
+        argkeys.push_back(key);
     }
     if (fn.kind == Vk::Builtin) {
         return CallBuiltin(static_cast<Bi>(fn.i), args);
     }
     if (fn.kind == Vk::Native) {
-        return CallNativeId(fn.idx, args, nullptr);
+        return CallNativeId(fn.idx, args, argkeys, nullptr);
     }
     if (fn.kind == Vk::Bound) {
-        return CallBound(fn.idx, args);
+        return CallBound(fn.idx, args, argkeys);
     }
     if (fn.kind == Vk::Func) {
+        for (size_t n = 0; n < argkeys.size(); ++n) {
+            if (!argkeys[n].empty()) {
+                Raise("TypeError", "keyword arguments");
+                return VNil();
+            }
+        }
         return CallFunc(fn.idx, args, e.line);
     }
     Raise("TypeError", "object is not callable");
@@ -2494,6 +2544,23 @@ Expr Parser::ParsePost(Expr primary) {
             call.xs.push_back(primary);
             if (!IsOp(")")) {
                 while (!bad) {
+                    if (Is(Tk::Name)) {
+                        int saved = i;
+                        std::string kw = Cur().text;
+                        Eat();
+                        if (AcceptOp("=")) {
+                            call.keys.push_back(kw);
+                            call.xs.push_back(ParseOr());
+                            if (AcceptOp(",")) {
+                                if (IsOp(")")) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        i = saved;
+                    }
                     Expr arg = ParseOr();
                     if (IsName("for")) {
                         Expr gen;
@@ -2516,8 +2583,10 @@ Expr Parser::ParsePost(Expr primary) {
                             gen.flag = true;
                             gen.xs.push_back(ParseOr());
                         }
+                        call.keys.push_back("");
                         call.xs.push_back(gen);
                     } else {
+                        call.keys.push_back("");
                         call.xs.push_back(arg);
                     }
                     if (AcceptOp(",")) {
@@ -3320,9 +3389,15 @@ void RunScript(const std::string& source) {
         ClearScript();
         return;
     }
+    if (g_script_begin != nullptr) {
+        g_script_begin(g_script_user);
+    }
     ExecBlock(body);
     if (g_exc) {
         EmitError();
+    }
+    if (g_script_end != nullptr) {
+        g_script_end(g_script_user);
     }
     ClearScript();
 }
@@ -3511,7 +3586,8 @@ void AddConst(const char* mod, const char* name, Val val) {
 void RegisterBuiltins() {
     const char* types[] = {"ZeroDivisionError", "NameError", "SyntaxError", "ImportError", "MemoryError",
                            "KeyboardInterrupt", "TypeError", "ValueError", "IndexError", "KeyError",
-                           "OSError", "AttributeError", "UnboundLocalError", "RecursionError", "Exception"};
+                           "OSError", "AttributeError", "UnboundLocalError", "RecursionError",
+                           "NotImplementedError", "Exception"};
     for (size_t n = 0; n < sizeof(types) / sizeof(types[0]); ++n) {
         g_builtins[types[n]] = VType(types[n]);
     }
@@ -4001,4 +4077,65 @@ void RigPyRegisterMethod(const char* type_name, const char* method, RigPyFn fn, 
     meth.fn = fn;
     meth.user = user;
     g_methods.push_back(meth);
+}
+
+void RigPyRegisterAttr(const char* type_name, const char* name, RigPyFn fn, void* user) {
+    if (type_name == nullptr || name == nullptr || fn == nullptr) {
+        return;
+    }
+    Attr attr;
+    attr.type_name = type_name;
+    attr.name = name;
+    attr.fn = fn;
+    attr.user = user;
+    g_attrs.push_back(attr);
+}
+
+const char* RigPyArgKey(int index) {
+    if (index < 0 || index >= static_cast<int>(g_argkeys.size())) {
+        return "";
+    }
+    return g_argkeys[static_cast<size_t>(index)].c_str();
+}
+
+void RigPySetScriptHooks(void (*begin)(void* user), void (*end)(void* user), void* user) {
+    g_script_begin = begin;
+    g_script_end = end;
+    g_script_user = user;
+}
+
+void DictPut(const char* key, const Val& val) {
+    if (key == nullptr || g_ret.kind != Vk::Dict || g_ret.idx < 0 || g_ret.idx >= static_cast<int>(g_dicts.size())) {
+        return;
+    }
+    if (!Charge(8 + std::strlen(key))) {
+        return;
+    }
+    g_dicts[g_ret.idx].items.push_back(std::make_pair(std::string(key), val));
+}
+
+void RigPyReturnDict(void) {
+    int id = NewDict();
+    g_ret = id < 0 ? VNil() : VDict(id);
+    g_has_ret = true;
+}
+
+void RigPyDictSetNone(const char* key) {
+    DictPut(key, VNil());
+}
+
+void RigPyDictSetBool(const char* key, bool value) {
+    DictPut(key, VBool(value));
+}
+
+void RigPyDictSetInt(const char* key, int64_t value) {
+    DictPut(key, VInt(value));
+}
+
+void RigPyDictSetFloat(const char* key, double value) {
+    DictPut(key, VFlt(value));
+}
+
+void RigPyDictSetStr(const char* key, const char* data, size_t len) {
+    DictPut(key, VStr(data == nullptr ? std::string() : std::string(data, len)));
 }

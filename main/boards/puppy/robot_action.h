@@ -28,6 +28,7 @@ void normal_state();
 void Updated_Counter();
 void Clear_State(uint8_t mode);
 void set_motor_angle(float angle1, float angle2, float angle3, float angle4, float angle5);
+void set_motor_pos(int p1, int p2, int p3, int p4, int p5);
 
 void Wave();
 void Naughty();

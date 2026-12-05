@@ -192,6 +192,41 @@ bool Esp32Camera::Capture() {
     return true;
 }
 
+bool Esp32Camera::CopyRgb565(uint8_t* dst, size_t cap, size_t* out_len, int* width, int* height) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (dst == nullptr || out_len == nullptr || width == nullptr || height == nullptr) {
+        return false;
+    }
+    if (!camera_enabled_ || !streaming_on_) {
+        return false;
+    }
+    JoinEncoder();
+    for (int i = 0; i < 3; i++) {
+        if (current_fb_) {
+            esp_camera_fb_return(current_fb_);
+        }
+        current_fb_ = esp_camera_fb_get();
+        if (!current_fb_) {
+            return false;
+        }
+    }
+    if (current_fb_->format != PIXFORMAT_RGB565) {
+        ReleaseFrameUnlocked();
+        return false;
+    }
+    size_t data_size = static_cast<size_t>(current_fb_->width) * current_fb_->height * 2;
+    if (data_size > cap) {
+        ReleaseFrameUnlocked();
+        return false;
+    }
+    memcpy(dst, current_fb_->buf, data_size);
+    *out_len = data_size;
+    *width = current_fb_->width;
+    *height = current_fb_->height;
+    ReleaseFrameUnlocked();
+    return true;
+}
+
 bool Esp32Camera::SetHMirror(bool enabled) {
     std::lock_guard<std::mutex> lock(mu_);
     if (!camera_enabled_) {
