@@ -9,6 +9,7 @@
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 
 #include "ble_remote_control.h"
+#include "rig_blocks_ble.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -115,6 +116,7 @@ static int ble_remote_gap_event(struct ble_gap_event* event, void* arg) {
             if (event->connect.status == 0) {
                 g_conn_handle = event->connect.conn_handle;
                 ESP_LOGI(TAG, "BLE connected, handle=%d", g_conn_handle);
+                rig_blocks_on_connect(g_conn_handle);
             } else {
                 g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 ESP_LOGW(TAG, "BLE connect failed, status=%d", event->connect.status);
@@ -124,6 +126,7 @@ static int ble_remote_gap_event(struct ble_gap_event* event, void* arg) {
 
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(TAG, "BLE disconnected, reason=%d", event->disconnect.reason);
+            rig_blocks_on_disconnect();
             g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             // 重新广播
             if (g_ble_running) {
@@ -141,6 +144,11 @@ static int ble_remote_gap_event(struct ble_gap_event* event, void* arg) {
         case BLE_GAP_EVENT_MTU:
             ESP_LOGI(TAG, "MTU updated: conn_handle=%d, mtu=%d",
                      event->mtu.conn_handle, event->mtu.value);
+            rig_blocks_set_mtu(event->mtu.value);
+            break;
+
+        case BLE_GAP_EVENT_SUBSCRIBE:
+            rig_blocks_on_subscribe(event->subscribe.attr_handle, event->subscribe.cur_notify);
             break;
 
         default:
@@ -220,7 +228,30 @@ static void ble_remote_host_task(void* param) {
     nimble_port_freertos_deinit();
 }
 
-// ============ 公共接口实现 ============
+static bool ble_remote_add_gatt_services() {
+    int rc = ble_gatts_count_cfg(g_gatt_services);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
+        return false;
+    }
+    rc = ble_gatts_count_cfg(rig_blocks_gatt_services());
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
+        return false;
+    }
+    rc = ble_gatts_add_svcs(g_gatt_services);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        return false;
+    }
+    rc = ble_gatts_add_svcs(rig_blocks_gatt_services());
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        return false;
+    }
+    rig_blocks_on_start();
+    return true;
+}
 
 extern "C" bool ble_remote_init() {
     if (g_ble_running) {
@@ -258,15 +289,7 @@ extern "C" bool ble_remote_init() {
         ble_hs_cfg.reset_cb = ble_remote_on_reset;
         
         // 添加 BLE 遥控的 GATT 服务
-        rc = ble_gatts_count_cfg(g_gatt_services);
-        if (rc != 0) {
-            ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
-            return false;
-        }
-
-        rc = ble_gatts_add_svcs(g_gatt_services);
-        if (rc != 0) {
-            ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        if (!ble_remote_add_gatt_services()) {
             return false;
         }
 
@@ -293,15 +316,7 @@ extern "C" bool ble_remote_init() {
         ble_svc_gap_init();
         ble_svc_gatt_init();
 
-        rc = ble_gatts_count_cfg(g_gatt_services);
-        if (rc != 0) {
-            ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
-            return false;
-        }
-
-        rc = ble_gatts_add_svcs(g_gatt_services);
-        if (rc != 0) {
-            ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        if (!ble_remote_add_gatt_services()) {
             return false;
         }
 
@@ -313,7 +328,7 @@ extern "C" bool ble_remote_init() {
 
         g_ble_initialized = true;
     } else {
-        // 已经初始化过，只需要重新广播
+        rig_blocks_on_start();
         ble_remote_advertise();
     }
 
@@ -328,6 +343,7 @@ extern "C" void ble_remote_deinit() {
     }
 
     ESP_LOGI(TAG, "Stopping BLE remote control");
+    rig_blocks_on_stop();
 
     // 停止广播
     ble_gap_adv_stop();
