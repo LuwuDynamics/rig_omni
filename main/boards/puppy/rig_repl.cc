@@ -1,9 +1,11 @@
 #include "rig_repl.h"
 
 #include "dog_move.h"
+#include "rig_py.h"
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -11,18 +13,59 @@ namespace {
 enum class Mode { Normal, Paste };
 
 constexpr size_t kPasteLimit = 2048;
-constexpr int kWaveActionId = 1;
-constexpr int kForwardMs = 5000;
 
 Mode mode = Mode::Normal;
 std::string line;
 std::string paste;
 std::string pending;
+std::mutex pending_mu;
 size_t notify_max = 20;
 int64_t now_ms = 0;
 RigReplMotion motion{};
 void (*log_fn)(const char* line, void* user) = nullptr;
 void* log_user = nullptr;
+void (*flush_fn)(void* user) = nullptr;
+void* flush_user = nullptr;
+
+void AppendPending(const char* data, size_t len) {
+    if (data == nullptr || len == 0 || pending.size() >= kRigReplPendingCap) {
+        return;
+    }
+    size_t room = kRigReplPendingCap - pending.size();
+    if (len > room) {
+        len = room;
+    }
+    pending.append(data, len);
+}
+
+void OnPyWrite(const char* data, size_t len, void* user) {
+    (void)user;
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        AppendPending(data, len);
+    }
+    if (flush_fn != nullptr) {
+        flush_fn(flush_user);
+    }
+}
+
+void OnPyDone(void* user) {
+    (void)user;
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        AppendPending(">>> ", 4);
+    }
+    if (flush_fn != nullptr) {
+        flush_fn(flush_user);
+    }
+}
+
+void OnPyLog(const char* text, void* user) {
+    (void)user;
+    if (log_fn != nullptr) {
+        log_fn(text, log_user);
+    }
+}
 
 const char* StateName() {
     return mode == Mode::Paste ? "PEGADO" : "NORMAL";
@@ -39,11 +82,15 @@ void Log(size_t bytes) {
 }
 
 void Out(const char* text) {
-    pending.append(text);
+    std::lock_guard<std::mutex> lock(pending_mu);
+    if (text != nullptr) {
+        AppendPending(text, std::strlen(text));
+    }
 }
 
 void Out(const std::string& text) {
-    pending.append(text);
+    std::lock_guard<std::mutex> lock(pending_mu);
+    AppendPending(text.data(), text.size());
 }
 
 void Touch(int effect) {
@@ -73,82 +120,10 @@ std::string Trim(const std::string& in) {
     return in.substr(begin, end - begin);
 }
 
-bool DigitsInRange(const std::string& text, int* value) {
-    if (text.empty()) {
-        return false;
+void RunSource(const std::string& src) {
+    if (!RigPySubmit(src.data(), src.size())) {
+        Out("OSError: script en ejecuci\xc3\xb3n\r\n>>> ");
     }
-    int acc = 0;
-    for (char c : text) {
-        if (c < '0' || c > '9') {
-            return false;
-        }
-        int digit = c - '0';
-        if (acc > (100 - digit) / 10) {
-            return false;
-        }
-        acc = acc * 10 + digit;
-    }
-    *value = acc;
-    return true;
-}
-
-void ExecuteLine(const std::string& raw) {
-    std::string cmd = Trim(raw);
-    if (cmd.empty()) {
-        return;
-    }
-    if (cmd == "from rig import Robot" || cmd == "import time" || cmd == "robot = Robot()") {
-        return;
-    }
-    if (cmd == "robot.stand()") {
-        DogMoveCancel();
-        motion.vx = 0.0f;
-        motion.vyaw = 0.0f;
-        motion.control_mode = 0;
-        motion.motor_speed = 0;
-        motion.action_id = 0;
-        Touch(kRigEffectStand);
-        return;
-    }
-    if (cmd == "robot.stop()") {
-        DogMoveCancel();
-        motion.vx = 0.0f;
-        motion.vyaw = 0.0f;
-        motion.control_mode = 0;
-        motion.motor_speed = 0;
-        motion.action_id = 0;
-        Touch(kRigEffectStop);
-        return;
-    }
-    if (cmd == "robot.wave()") {
-        DogMoveCancel();
-        motion.vx = 0.0f;
-        motion.vyaw = 0.0f;
-        motion.control_mode = 0;
-        motion.motor_speed = 0;
-        motion.action_id = kWaveActionId;
-        Touch(kRigEffectWave);
-        return;
-    }
-    const char* prefix = "robot.forward(";
-    const size_t prefix_len = std::strlen(prefix);
-    if (cmd.size() > prefix_len + 1 && cmd.compare(0, prefix_len, prefix) == 0 && cmd.back() == ')') {
-        std::string num = cmd.substr(prefix_len, cmd.size() - prefix_len - 1);
-        int value = 0;
-        if (DigitsInRange(num, &value)) {
-            float vx = static_cast<float>(value) * 2.2f;
-            DogMoveCommand(now_ms, vx, 0.0f, kForwardMs);
-            motion.vx = vx;
-            motion.vyaw = 0.0f;
-            motion.control_mode = 0;
-            motion.motor_speed = 0;
-            motion.action_id = 0;
-            motion.forward_applies += 1;
-            Touch(kRigEffectForward);
-            return;
-        }
-    }
-    Out("NotImplementedError: spike\r\n");
 }
 
 void MemoryError() {
@@ -159,30 +134,22 @@ void MemoryError() {
 }
 
 void EnterInterrupt() {
+    RigPyInterrupt();
+    HaltMotion();
     mode = Mode::Normal;
     line.clear();
     paste.clear();
-    HaltMotion();
-    Out("KeyboardInterrupt\r\n>>> ");
+    if (!RigPyBusy()) {
+        Out("KeyboardInterrupt\r\n>>> ");
+    }
 }
 
 void FinishPaste() {
-    std::string acc;
-    for (char c : paste) {
-        if (c == '\n') {
-            ExecuteLine(acc);
-            acc.clear();
-        } else {
-            acc.push_back(c);
-        }
-    }
-    if (!acc.empty()) {
-        ExecuteLine(acc);
-    }
+    std::string src = paste;
     paste.clear();
     line.clear();
     mode = Mode::Normal;
-    Out(">>> ");
+    RunSource(src);
 }
 
 void OnNewlineNormal() {
@@ -192,9 +159,9 @@ void OnNewlineNormal() {
     }
     Out(line);
     Out("\r\n");
-    ExecuteLine(line);
-    Out(">>> ");
+    std::string src = line;
     line.clear();
+    RunSource(src);
 }
 
 void OnNewlinePaste() {
@@ -274,14 +241,31 @@ size_t Utf8Span(unsigned char lead) {
 
 }  // namespace
 
-void RigReplReset() {
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
+void RigReplSetFlush(void (*fn)(void* user), void* user) {
+    flush_fn = fn;
+    flush_user = user;
+}
+
+void RigReplDiscardPending() {
+    std::lock_guard<std::mutex> lock(pending_mu);
     pending.clear();
+}
+
+void RigReplReset() {
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
+        pending.clear();
+    }
     now_ms = 0;
     motion = {};
     DogMoveCancel();
+    RigPyInit();
+    RigPySetOutput(OnPyWrite, nullptr);
+    RigPySetDone(OnPyDone, nullptr);
+    RigPySetLog(OnPyLog, nullptr);
 }
 
 void RigReplSetNotifyMax(size_t max_bytes) {
@@ -294,11 +278,14 @@ void RigReplSetLog(void (*fn)(const char* line, void* user), void* user) {
 }
 
 void RigReplOnConnect() {
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
-    pending.clear();
-    Out(">>> ");
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
+        pending.clear();
+        AppendPending(">>> ", 4);
+    }
     Log(0);
 }
 
@@ -308,11 +295,16 @@ void RigReplOnSubscribe() {
 }
 
 void RigReplOnDisconnect() {
+    RigPyInterrupt();
     bool repl_move = motion.effect == kRigEffectForward || motion.effect == kRigEffectWave;
     DogMoveCancel();
-    mode = Mode::Normal;
-    line.clear();
-    paste.clear();
+    {
+        std::lock_guard<std::mutex> lock(pending_mu);
+        mode = Mode::Normal;
+        line.clear();
+        paste.clear();
+        pending.clear();
+    }
     if (repl_move) {
         motion.vx = 0.0f;
         motion.vyaw = 0.0f;
@@ -351,6 +343,7 @@ RigReplMotion RigReplMotionNow() {
 }
 
 size_t RigReplDrain(uint8_t* dst, size_t cap) {
+    std::lock_guard<std::mutex> lock(pending_mu);
     if (dst == nullptr || cap == 0 || pending.empty()) {
         return 0;
     }
