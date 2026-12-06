@@ -1,6 +1,7 @@
 #include "rig_repl.h"
 
 #include "dog_move.h"
+#include "rig_files.h"
 #include "rig_py.h"
 
 #include <cstdio>
@@ -263,6 +264,9 @@ void RigReplReset() {
     motion = {};
     DogMoveCancel();
     RigPyInit();
+    RigFsUseDeviceStore();
+    RigFsRegister();
+    RigFsBoot();
     RigPySetOutput(OnPyWrite, nullptr);
     RigPySetDone(OnPyDone, nullptr);
     RigPySetLog(OnPyLog, nullptr);

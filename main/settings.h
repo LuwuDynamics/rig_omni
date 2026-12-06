@@ -17,6 +17,8 @@ public:
     void SetBool(const std::string& key, bool value);
     void EraseKey(const std::string& key);
     void EraseAll();
+    bool GetBlob(const std::string& key, std::string* value);
+    bool SetBlob(const std::string& key, const std::string& value);
 
 private:
     std::string ns_;

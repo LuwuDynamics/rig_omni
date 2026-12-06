@@ -88,7 +88,8 @@ enum class Bi {
     Sorted,
     Dir,
     Globals,
-    Range
+    Range,
+    Exec
 };
 
 struct Expr {
@@ -250,6 +251,10 @@ void* g_done_user = nullptr;
 void (*g_script_begin)(void*) = nullptr;
 void (*g_script_end)(void*) = nullptr;
 void* g_script_user = nullptr;
+void (*g_discard)(void*) = nullptr;
+void* g_discard_user = nullptr;
+void (*g_exec_file)(const char*, size_t, void*) = nullptr;
+void* g_exec_user = nullptr;
 void (*g_delay)(int64_t, void*) = nullptr;
 int64_t (*g_now)(void*) = nullptr;
 void* g_clock_user = nullptr;
@@ -1734,11 +1739,66 @@ Val CallBuiltin(Bi id, const std::vector<Val>& args) {
         }
         return VDict(id_dict);
     }
+    if (id == Bi::Exec) {
+        Raise("NotImplementedError", "exec");
+        return VNil();
+    }
     Raise("TypeError", "bad builtin");
     return VNil();
 }
 
+bool ExecLiteral(const Expr& e, std::string* name) {
+    if (e.xs.size() != 2 || e.xs[0].kind != Ek::Name || e.xs[0].text != "exec") {
+        return false;
+    }
+    if (!e.keys.empty() && !e.keys[0].empty()) {
+        return false;
+    }
+    const Expr& read_call = e.xs[1];
+    if (read_call.kind != Ek::Call || read_call.xs.size() != 1) {
+        return false;
+    }
+    const Expr& read_attr = read_call.xs[0];
+    if (read_attr.kind != Ek::Attr || read_attr.text != "read" || read_attr.xs.size() != 1) {
+        return false;
+    }
+    const Expr& open_call = read_attr.xs[0];
+    if (open_call.kind != Ek::Call || open_call.xs.size() != 2) {
+        return false;
+    }
+    if (!open_call.keys.empty() && !open_call.keys[0].empty()) {
+        return false;
+    }
+    if (open_call.xs[0].kind != Ek::Name || open_call.xs[0].text != "open") {
+        return false;
+    }
+    if (open_call.xs[1].kind != Ek::Str) {
+        return false;
+    }
+    *name = open_call.xs[1].text;
+    return true;
+}
+
 Val EvalCall(const Expr& e) {
+    std::string stored;
+    if (ExecLiteral(e, &stored)) {
+        if (g_depth > 48) {
+            Raise("RecursionError", "maximum recursion depth exceeded");
+            return VNil();
+        }
+        if (g_exec_file == nullptr) {
+            Raise("NotImplementedError", "exec");
+            return VNil();
+        }
+        g_depth++;
+        g_exec_file(stored.data(), stored.size(), g_exec_user);
+        g_depth--;
+        return VNil();
+    }
+    if (!e.xs.empty() && e.xs[0].kind == Ek::Name && e.xs[0].text == "exec") {
+        Raise("NotImplementedError", "exec");
+        return VNil();
+    }
     if (g_depth > 48) {
         Raise("RecursionError", "maximum recursion depth exceeded");
         return VNil();
@@ -3355,6 +3415,13 @@ Val EvalDict(const Expr& e) {
     return VDict(id);
 }
 
+void EndRun() {
+    if (g_discard != nullptr) {
+        g_discard(g_discard_user);
+    }
+    ClearScript();
+}
+
 void RunScript(const std::string& source) {
     ClearScript();
     g_calls.push_back(CallFrame{"<module>", 1});
@@ -3366,7 +3433,7 @@ void RunScript(const std::string& source) {
         g_exc_msg = "invalid syntax";
         g_calls.back().line = err_line;
         EmitError();
-        ClearScript();
+        EndRun();
         return;
     }
     Parser parser;
@@ -3386,7 +3453,7 @@ void RunScript(const std::string& source) {
         g_exc_msg = "invalid syntax";
         g_calls.back().line = parser.line > 0 ? parser.line : 1;
         EmitError();
-        ClearScript();
+        EndRun();
         return;
     }
     if (g_script_begin != nullptr) {
@@ -3399,7 +3466,7 @@ void RunScript(const std::string& source) {
     if (g_script_end != nullptr) {
         g_script_end(g_script_user);
     }
-    ClearScript();
+    EndRun();
 }
 
 double NeedNum(int index, bool* ok) {
@@ -3602,6 +3669,7 @@ void RegisterBuiltins() {
     g_builtins["dir"] = VBuiltin(Bi::Dir);
     g_builtins["globals"] = VBuiltin(Bi::Globals);
     g_builtins["range"] = VBuiltin(Bi::Range);
+    g_builtins["exec"] = VBuiltin(Bi::Exec);
     RigPyRegisterFn("time", "sleep", TimeSleep, nullptr);
     RigPyRegisterFn("time", "sleep_ms", TimeSleepMs, nullptr);
     const char* math1[] = {"sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "exp", "log", "fabs", "floor", "ceil"};
@@ -4138,4 +4206,71 @@ void RigPyDictSetFloat(const char* key, double value) {
 
 void RigPyDictSetStr(const char* key, const char* data, size_t len) {
     DictPut(key, VStr(data == nullptr ? std::string() : std::string(data, len)));
+}
+
+void RigPySetDiscard(void (*fn)(void* user), void* user) {
+    g_discard = fn;
+    g_discard_user = user;
+}
+
+void RigPySetExecFile(void (*fn)(const char* name, size_t len, void* user), void* user) {
+    g_exec_file = fn;
+    g_exec_user = user;
+}
+
+void RigPyExecNested(const char* source, size_t len) {
+    std::string src = source == nullptr ? std::string() : std::string(source, len);
+    std::vector<Tok> toks;
+    int err_line = 1;
+    if (!Lex(src, &toks, &err_line)) {
+        g_exc = true;
+        g_exc_type = "SyntaxError";
+        g_exc_msg = "invalid syntax";
+        return;
+    }
+    Parser parser;
+    parser.t = toks;
+    parser.SkipNl();
+    std::vector<Stmt> body;
+    while (!parser.bad && !parser.Is(Tk::End)) {
+        parser.SkipNl();
+        if (parser.Is(Tk::End)) {
+            break;
+        }
+        body.push_back(parser.ParseStmt());
+    }
+    if (parser.bad) {
+        g_exc = true;
+        g_exc_type = "SyntaxError";
+        g_exc_msg = "invalid syntax";
+        return;
+    }
+    g_calls.push_back(CallFrame{"<module>", 1});
+    ExecBlock(body);
+    if (!g_exc && !g_calls.empty()) {
+        g_calls.pop_back();
+    }
+}
+
+void RigPyRegisterBuiltin(const char* name, RigPyFn fn, void* user) {
+    if (name == nullptr || fn == nullptr) {
+        return;
+    }
+    if (!g_inited) {
+        RigPyInit();
+    }
+    if (g_builtins.find(name) != g_builtins.end()) {
+        return;
+    }
+    Nat nat;
+    nat.mod = "";
+    nat.name = name;
+    nat.fn = fn;
+    nat.user = user;
+    g_natives.push_back(nat);
+    Val v;
+    v.kind = Vk::Native;
+    v.idx = static_cast<int>(g_natives.size() - 1);
+    v.text = name;
+    g_builtins[name] = v;
 }
