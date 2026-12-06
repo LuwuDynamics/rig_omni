@@ -2,6 +2,8 @@
 
 #include "device_state.h"
 
+#include <memory>
+
 enum class IdleOpenPlace {
     kSkip,
     kOnMainLoop,
@@ -60,16 +62,20 @@ inline bool WakeContinuesOnOpenIdle(DeviceState state, bool channel_open) {
 }
 
 class Application;
-class Protocol;
 
 struct PublishedIdleChannel {
     Application* app = nullptr;
-    Protocol* channel = nullptr;
+    std::shared_ptr<void> owner;
+    void* channel = nullptr;
 };
 
-inline PublishedIdleChannel PublishIdleChannel(Application* app, Protocol* channel) {
+template <class T>
+inline PublishedIdleChannel PublishIdleChannel(Application* app, const std::shared_ptr<T>& channel) {
     PublishedIdleChannel published;
     published.app = app;
-    published.channel = channel;
+    if (channel) {
+        published.owner = channel;
+        published.channel = channel.get();
+    }
     return published;
 }

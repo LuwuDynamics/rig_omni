@@ -19,7 +19,7 @@ El boton, durante un script, es parada de emergencia y no es API del script. El 
 | Llamada | Estado | Real o motivo |
 | --- | --- | --- |
 | robot.status | no soportada | no hay una funcion de estado; el nombre no dice que campos devolver |
-| robot.stand | soportada | Clear_State(2) en main/boards/puppy/robot_action.cc:131 |
+| robot.stand | soportada | Clear_State(2) en main/boards/puppy/robot_action.cc:143 |
 | robot.relax | soportada | EnableAllMotor(0) en main/boards/puppy/motor.cc:53 |
 | robot.reset | soportada | DogMoveCancel en main/boards/puppy/dog_move.cc:60 y Clear_State(2) |
 | robot.shutdown | no soportada | no hay una funcion que apague el robot; reiniciar no es apagarlo |

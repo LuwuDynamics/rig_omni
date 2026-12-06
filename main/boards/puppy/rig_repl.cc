@@ -21,7 +21,6 @@ std::string paste;
 std::string pending;
 std::mutex pending_mu;
 size_t notify_max = 20;
-int64_t now_ms = 0;
 RigReplMotion motion{};
 void (*log_fn)(const char* line, void* user) = nullptr;
 void* log_user = nullptr;
@@ -260,7 +259,6 @@ void RigReplReset() {
         paste.clear();
         pending.clear();
     }
-    now_ms = 0;
     motion = {};
     DogMoveCancel();
     RigPyInit();
@@ -288,7 +286,6 @@ void RigReplOnConnect() {
         line.clear();
         paste.clear();
         pending.clear();
-        AppendPending(">>> ", 4);
     }
     Log(0);
 }
@@ -321,7 +318,7 @@ void RigReplOnDisconnect() {
 }
 
 void RigReplFeed(const uint8_t* data, size_t len, int64_t time_ms) {
-    now_ms = time_ms;
+    (void)time_ms;
     if (data == nullptr) {
         Log(0);
         return;
@@ -330,16 +327,6 @@ void RigReplFeed(const uint8_t* data, size_t len, int64_t time_ms) {
         PushByte(data[i]);
     }
     Log(len);
-}
-
-void RigReplTick(int64_t time_ms) {
-    now_ms = time_ms;
-    if (motion.effect != kRigEffectForward) {
-        return;
-    }
-    DogMoveSample sample = DogMoveTick(time_ms);
-    motion.vx = sample.vx;
-    motion.vyaw = sample.vyaw;
 }
 
 RigReplMotion RigReplMotionNow() {

@@ -196,7 +196,6 @@ void TestConnectPasteAndInterrupt() {
     Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().vyaw == 0.0f &&
                RigReplMotionNow().action_id == 0,
            "ctrl-c leaves motion stopped");
-    RigReplTick(5020);
     Expect(RigReplMotionNow().vx == 0.0f, "ctrl-c stays stopped");
 }
 
