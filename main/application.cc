@@ -1328,11 +1328,12 @@ void Application::IdleOpenTask(void* arg) {
                        self->session_retry_wait_ == 0) {
                 self->ArmSessionRetry();
             }
-            return;
+        } else {
+            self->session_was_open_ = true;
+            self->session_retry_wait_ = 0;
+            self->session_stable_ticks_ = 0;
         }
-        self->session_was_open_ = true;
-        self->session_retry_wait_ = 0;
-        self->session_stable_ticks_ = 0;
+        idle_open_channel = {};
     });
     published.owner.reset();
     vTaskDelete(NULL);
@@ -1393,6 +1394,7 @@ void Application::MaintainIdleSession() {
         if (xTaskCreate(IdleOpenTask, "idle_open", 8192, &idle_open_channel, 2, &idle_open_task_) != pdPASS) {
             opening_idle_session_.store(false);
             idle_open_task_ = nullptr;
+            idle_open_channel = {};
             ArmSessionRetry();
         }
         return;

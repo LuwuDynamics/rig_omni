@@ -317,8 +317,7 @@ void RigReplOnDisconnect() {
     Log(0);
 }
 
-void RigReplFeed(const uint8_t* data, size_t len, int64_t time_ms) {
-    (void)time_ms;
+void RigReplFeed(const uint8_t* data, size_t len) {
     if (data == nullptr) {
         Log(0);
         return;

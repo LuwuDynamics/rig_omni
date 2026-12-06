@@ -78,14 +78,18 @@ int main() {
         auto owned = std::make_shared<IdleOwnerProbe>(&alive);
         IdleOwnerProbe* raw = owned.get();
         auto published = PublishIdleChannel(app, owned);
+        auto scheduled = published;
         Expect(published.app == app && published.channel == raw,
                "idle open publishes the channel captured on the main loop");
         owned.reset();
         Expect(alive > 0 && published.channel == raw,
                "the idle open keeps the protocol after its owner drops it");
         published = {};
+        Expect(alive > 0 && scheduled.channel == raw,
+               "clearing the published channel leaves the scheduled copy alive");
+        scheduled = {};
+        Expect(alive == 0, "the scheduled copy releases the protocol when it returns");
     }
-    Expect(alive == 0, "dropping the published channel releases the protocol");
     std::shared_ptr<IdleOwnerProbe> none;
     auto absent = PublishIdleChannel(app, none);
     Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");

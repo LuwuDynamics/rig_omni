@@ -10,8 +10,6 @@
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
-#include <esp_timer.h>
-
 #include "host/ble_hs.h"
 #include "host/ble_gatt.h"
 #include "host/ble_uuid.h"
@@ -134,7 +132,6 @@ static int rig_blocks_access(uint16_t conn_handle, uint16_t attr_handle,
     }
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
     uint16_t off = 0;
-    int64_t now_ms = esp_timer_get_time() / 1000;
     uint8_t buf[128];
     while (off < len) {
         uint16_t n = static_cast<uint16_t>(len - off);
@@ -144,7 +141,7 @@ static int rig_blocks_access(uint16_t conn_handle, uint16_t attr_handle,
         if (os_mbuf_copydata(ctxt->om, off, n, buf) != 0) {
             return 0;
         }
-        RigReplFeed(buf, n, now_ms);
+        RigReplFeed(buf, n);
         off = static_cast<uint16_t>(off + n);
     }
     rig_blocks_apply();

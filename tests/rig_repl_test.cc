@@ -45,11 +45,11 @@ std::string UuidText(const uint8_t le[16]) {
     return out;
 }
 
-void Feed(const std::string& bytes, int64_t now_ms) {
-    RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), now_ms);
+void Feed(const std::string& bytes) {
+    RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
 }
 
-std::string Run(const std::string& bytes, size_t chunk, int64_t now_ms) {
+std::string Run(const std::string& bytes, size_t chunk) {
     RigReplReset();
     RigReplSetNotifyMax(20);
     for (size_t i = 0; i < bytes.size();) {
@@ -57,20 +57,20 @@ std::string Run(const std::string& bytes, size_t chunk, int64_t now_ms) {
         if (n > bytes.size() - i) {
             n = bytes.size() - i;
         }
-        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data() + i), n, now_ms);
+        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data() + i), n);
         i += n;
     }
     return DrainAll();
 }
 
-std::string RunSplit(const std::string& bytes, size_t cut, int64_t now_ms) {
+std::string RunSplit(const std::string& bytes, size_t cut) {
     RigReplReset();
     RigReplSetNotifyMax(20);
     if (cut > 0) {
-        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), cut, now_ms);
+        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), cut);
     }
     if (cut < bytes.size()) {
-        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data() + cut), bytes.size() - cut, now_ms);
+        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data() + cut), bytes.size() - cut);
     }
     return DrainAll();
 }
@@ -177,21 +177,21 @@ void TestConnectPasteAndInterrupt() {
     RigReplOnSubscribe();
     Expect(DrainAll() == ">>> ", "connect then subscribe yields one prompt");
 
-    Feed(std::string("\x05", 1), 0);
+    Feed(std::string("\x05", 1));
     Expect(DrainAll() == "paste mode; Ctrl-C to cancel, Ctrl-D to finish\r\n=== ",
            "ctrl-e paste banner");
 
-    Feed("print(1)\n", 0);
+    Feed("print(1)\n");
     Expect(DrainAll() == "print(1)\r\n=== ", "paste echoes line");
-    Feed("print(2)\n", 0);
+    Feed("print(2)\n");
     Expect(DrainAll() == "print(2)\r\n=== ", "paste echoes second line");
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x04", 1));
     Expect(DrainAll() == "1\r\n2\r\n>>> ", "ctrl-d runs the script and prompts");
 
-    Feed("print(3)\n", 10);
+    Feed("print(3)\n");
     Expect(DrainAll() == "print(3)\r\n3\r\n>>> ", "normal line runs python");
 
-    Feed(std::string("\x03", 1), 30);
+    Feed(std::string("\x03", 1));
     Expect(DrainAll().find("KeyboardInterrupt\r\n>>> ") != std::string::npos, "ctrl-c text");
     Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().vyaw == 0.0f &&
                RigReplMotionNow().action_id == 0,
@@ -202,20 +202,20 @@ void TestConnectPasteAndInterrupt() {
 void TestSilentAndErrors() {
     RigReplReset();
     RigReplSetNotifyMax(20);
-    Feed("import time\n", 0);
+    Feed("import time\n");
     Expect(DrainAll() == "import time\r\n>>> ", "import time is silent");
-    Feed("from rig import Robot\n", 0);
+    Feed("from rig import Robot\n");
     std::string rig = DrainAll();
     Expect(rig.find("ImportError: no module named 'rig'") != std::string::npos, "import rig is an error");
     Expect(rig.find(">>> ") != std::string::npos, "import rig returns to the prompt");
-    Feed("robot = Robot()\n", 0);
+    Feed("robot = Robot()\n");
     Expect(DrainAll().find("NameError: name 'Robot' isn't defined") != std::string::npos,
            "Robot is not defined in this cut");
-    Feed("\n", 0);
+    Feed("\n");
     Expect(DrainAll().empty(), "empty line does nothing");
-    Feed("  \n", 0);
+    Feed("  \n");
     Expect(DrainAll().empty(), "blank line does nothing");
-    Feed("nope\n", 0);
+    Feed("nope\n");
     Expect(DrainAll().find("NameError: name 'nope' isn't defined") != std::string::npos, "unknown name");
 }
 
@@ -226,46 +226,46 @@ void TestDisconnectAndSoftReboot() {
            "disconnect without a repl move does not publish a halt");
 
     RigReplReset();
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x04", 1));
     Expect(DrainAll() == "soft reboot\r\n>>> ", "ctrl-d in normal is soft reboot text");
     Expect(RigReplMotionNow().effect == kRigEffectNone, "soft reboot does not move");
 }
 
 void TestPasteOrderAndMemory() {
     RigReplReset();
-    Feed(std::string("\x05", 1), 0);
-    Feed("print(1)\nprint(2)\n", 0);
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed("print(1)\nprint(2)\n");
+    Feed(std::string("\x04", 1));
     std::string ran = DrainAll();
     Expect(ran.find("1\r\n") != std::string::npos && ran.find("2\r\n") != std::string::npos,
            "paste runs both lines in order");
 
     RigReplReset();
-    Feed(std::string("\x05", 1), 0);
+    Feed(std::string("\x05", 1));
     std::string big(2048, 'a');
-    Feed(big, 0);
+    Feed(big);
     Expect(DrainAll().find("MemoryError") == std::string::npos, "2048 paste bytes fit");
-    Feed("b", 0);
+    Feed("b");
     Expect(DrainAll() == "MemoryError\r\n>>> ", "2049 paste bytes raise MemoryError");
 
     RigReplReset();
-    Feed(std::string("\x05", 1), 0);
-    Feed("print(987654)\n", 0);
-    Feed(std::string("\x03", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed("print(987654)\n");
+    Feed(std::string("\x03", 1));
     std::string cut = DrainAll();
     Expect(cut.find("987654\r\n") == std::string::npos, "ctrl-c in paste does not run the buffer");
     Expect(cut.find("KeyboardInterrupt\r\n>>> ") != std::string::npos, "ctrl-c in paste returns to the prompt");
-    Feed("print(3)\n", 0);
+    Feed("print(3)\n");
     Expect(DrainAll().find("3\r\n") != std::string::npos, "repl accepts commands after memory error");
 }
 
 void TestExecuteSequenceChunks() {
     std::string bytes = ExecuteBytes();
-    std::string whole = Run(bytes, bytes.size(), 0);
+    std::string whole = Run(bytes, bytes.size());
     Expect(whole == kExecuteOut, "execute sequence output");
 
     for (size_t cut = 1; cut < bytes.size(); ++cut) {
-        std::string out = RunSplit(bytes, cut, 0);
+        std::string out = RunSplit(bytes, cut);
         if (out != kExecuteOut) {
             Expect(false, "execute sequence split");
             std::cout << "cut " << cut << "\n";
@@ -274,9 +274,9 @@ void TestExecuteSequenceChunks() {
     }
     Expect(true, "execute sequence every split");
 
-    std::string one = Run(bytes, 1, 0);
+    std::string one = Run(bytes, 1);
     Expect(one == kExecuteOut, "execute sequence one-byte chunks");
-    std::string twenty = Run(bytes, 20, 0);
+    std::string twenty = Run(bytes, 20);
     Expect(twenty == kExecuteOut, "execute sequence 20-byte chunks");
 }
 
@@ -289,7 +289,7 @@ void TestUtf8Chunks() {
     line += "\xF0\x9F\x98\x80";
     line += " 0123456789abcdefXYZ";
     std::string echo = line + "\r\n";
-    Feed(line + "\n", 0);
+    Feed(line + "\n");
 
     std::string joined;
     bool sizes_ok = true;
@@ -318,9 +318,9 @@ void TestLogHidesCode() {
     g_log.clear();
     RigReplReset();
     RigReplSetLog(CaptureLog, nullptr);
-    Feed(std::string("\x05", 1), 0);
-    Feed("robot.forward(80)\nfrom rig import Robot\n", 0);
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed("robot.forward(80)\nfrom rig import Robot\n");
+    Feed(std::string("\x04", 1));
     RigReplSetLog(nullptr, nullptr);
     Expect(g_log.find("state=") != std::string::npos && g_log.find("bytes=") != std::string::npos,
            "log has state and counts");
@@ -342,16 +342,16 @@ void DelaySecond(int64_t ms, void*) {
         bytes.push_back('\x05');
         bytes += "print(1)\n";
         bytes.push_back('\x04');
-        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), g_clock);
+        RigReplFeed(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
     }
 }
 
 void TestPendingCap() {
     RigReplReset();
     std::string src = "i = 0\nwhile i < 800:\n    print(\"0123456789\")\n    i = i + 1\n";
-    Feed(std::string("\x05", 1), 0);
-    Feed(src, 0);
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed(src);
+    Feed(std::string("\x04", 1));
     std::string out = DrainAll();
     Expect(out.size() > 0 && out.size() <= static_cast<size_t>(kRigReplPendingCap),
            "print flood stays inside the pending cap");
@@ -370,9 +370,9 @@ void TestDisconnectInterrupts() {
     g_disc = 0;
     RigReplReset();
     RigPySetClock(nullptr, DelayDisconnect, nullptr);
-    Feed(std::string("\x05", 1), 0);
-    Feed("import time\ntime.sleep(10)\nprint(\"no\")\n", 0);
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed("import time\ntime.sleep(10)\nprint(\"no\")\n");
+    Feed(std::string("\x04", 1));
     std::string out = DrainAll();
     Expect(out.find("KeyboardInterrupt") != std::string::npos, "disconnect interrupts the script");
     Expect(out.find("no\r\n") == std::string::npos, "disconnect stops further prints");
@@ -410,9 +410,9 @@ void TestSecondCtrlD() {
     g_second = 0;
     RigReplReset();
     RigPySetClock(nullptr, DelaySecond, nullptr);
-    Feed(std::string("\x05", 1), 0);
-    Feed("import time\ntime.sleep(10)\n", 0);
-    Feed(std::string("\x04", 1), 0);
+    Feed(std::string("\x05", 1));
+    Feed("import time\ntime.sleep(10)\n");
+    Feed(std::string("\x04", 1));
     std::string out = DrainAll();
     Expect(out.find("OSError: script en ejecuci\xc3\xb3n\r\n") != std::string::npos,
            "second ctrl-d while a script runs");
