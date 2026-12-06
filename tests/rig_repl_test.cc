@@ -5,8 +5,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+
+#include <windows.h>
 
 namespace {
 
@@ -125,6 +129,33 @@ void CaptureLog(const char* line, void* user) {
     g_log.push_back('\n');
 }
 
+std::string ReadOpened(std::ifstream& in) {
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::string ReadRepoFile(const char* path) {
+    std::ifstream direct(path);
+    if (direct) {
+        return ReadOpened(direct);
+    }
+    char exe[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return {};
+    }
+    std::string dir(exe, n);
+    const auto slash = dir.find_last_of("\\/");
+    if (slash == std::string::npos) {
+        return {};
+    }
+    dir.resize(slash);
+    std::ifstream from_exe(dir + "\\..\\..\\" + path);
+    if (!from_exe) {
+        return {};
+    }
+    return ReadOpened(from_exe);
+}
+
 void TestUuids() {
     Expect(UuidText(kRigBlocksUuidService) == "bb37a001-b922-4018-8e74-e14824b3a638",
            "service uuid text");
@@ -138,9 +169,13 @@ void TestConnectPasteAndInterrupt() {
     RigReplReset();
     RigReplSetNotifyMax(20);
     RigReplOnConnect();
-    Expect(DrainAll() == ">>> ", "connect sends prompt");
+    Expect(DrainAll().empty(), "connect does not queue the prompt");
     RigReplOnSubscribe();
-    Expect(DrainAll() == ">>> ", "subscribe sends prompt");
+    Expect(DrainAll() == ">>> ", "subscribe queues one prompt");
+    RigReplReset();
+    RigReplOnConnect();
+    RigReplOnSubscribe();
+    Expect(DrainAll() == ">>> ", "connect then subscribe yields one prompt");
 
     Feed(std::string("\x05", 1), 0);
     Expect(DrainAll() == "paste mode; Ctrl-C to cancel, Ctrl-D to finish\r\n=== ",
@@ -345,6 +380,32 @@ void TestDisconnectInterrupts() {
     RigPySetClock(nullptr, nullptr, nullptr);
 }
 
+void TestStandCitesClearStateMode() {
+    const std::string doc = ReadRepoFile("docs/RIG-BLOCKS-MAPEO.md");
+    const std::string action = ReadRepoFile("main/boards/puppy/robot_action.cc");
+    const std::string marker = "Clear_State(2) en main/boards/puppy/robot_action.cc:";
+    const auto at = doc.find(marker);
+    Expect(at != std::string::npos, "the block map cites Clear_State(2)");
+    if (at == std::string::npos || action.empty()) {
+        return;
+    }
+    int line_no = 0;
+    for (size_t i = at + marker.size(); i < doc.size() && doc[i] >= '0' && doc[i] <= '9'; ++i) {
+        line_no = line_no * 10 + (doc[i] - '0');
+    }
+    int current = 1;
+    size_t begin = 0;
+    while (current < line_no && begin < action.size()) {
+        if (action[begin] == '\n') {
+            current++;
+        }
+        begin++;
+    }
+    const size_t end = action.find('\n', begin);
+    const std::string line = end == std::string::npos ? action.substr(begin) : action.substr(begin, end - begin);
+    Expect(line.find("mode == 2") != std::string::npos, "Clear_State(2) cites the mode == 2 branch");
+}
+
 void TestSecondCtrlD() {
     g_clock = 0;
     g_second = 0;
@@ -373,6 +434,7 @@ int main() {
     TestPendingCap();
     TestDisconnectInterrupts();
     TestSecondCtrlD();
+    TestStandCitesClearStateMode();
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

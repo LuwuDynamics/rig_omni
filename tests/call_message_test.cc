@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <string>
 
 #include <windows.h>
@@ -106,6 +107,20 @@ int main() {
            "idle open publishes the channel captured on the main loop");
     auto absent = PublishIdleChannel(published.app, nullptr);
     Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");
+
+    struct IdleOwnerProbe {
+        int* alive = nullptr;
+        explicit IdleOwnerProbe(int* alive) : alive(alive) { *alive += 1; }
+        ~IdleOwnerProbe() { *alive -= 1; }
+    };
+    int alive = 0;
+    {
+        auto owned = std::make_shared<IdleOwnerProbe>(&alive);
+        auto held = PublishIdleChannel(published.app, reinterpret_cast<Protocol*>(owned.get()));
+        (void)held;
+        owned.reset();
+        Expect(alive > 0, "the idle open keeps the protocol after its owner drops it");
+    }
 
     const std::string application = ReadRepoFile("main/application.cc");
     const auto task = application.find("void Application::IdleOpenTask");
