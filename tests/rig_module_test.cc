@@ -283,8 +283,8 @@ int main() {
     fake.ResetTrace();
     Exec("from rig import Robot\nrobot = Robot()\nrobot.forward(80)\n");
     Expect(fake.move_calls == 1, "forward once");
-    Expect(fake.moved_vx == static_cast<float>(static_cast<int>(2.2 * 80)), "forward scale");
-    Expect(std::fabs(fake.moved_vx - 80 * 2.2) < 1.0, "forward near 80*2.2");
+    Expect(fake.moved_vx == static_cast<float>(static_cast<int>(2.2 * kRigScriptSpeedCap)), "forward scale");
+    Expect(std::fabs(fake.moved_vx - kRigScriptSpeedCap * 2.2) < 1.0, "forward near cap*2.2");
     Expect(fake.live_vx == 0 && fake.live_yaw == 0 && fake.laser == 0, "script end stops");
 
     fake.ResetTrace();

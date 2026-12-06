@@ -6,7 +6,7 @@ Cada llamada que se observo en los bloques tiene una fila. `rig_call_status` lee
 
 ## Dueno
 
-Mientras `rig_script_running()` es verdadero, el script es el unico dueno. Ctrl-C y la parada fisica ganan. El mando Xbox queda suspendido. `self.dog.move`, las acciones, `Reset`, `set_motor_angle`, `action_loop` y `self.laser.control` lanzan `Script de RIG-Blocks en ejecución` y no cambian `vx`, `vyaw`, `Action_ID` ni el laser. Un paquete de movimiento en `0xFFF0` tampoco cambia `vx`. `self.ble.remote_control` con `enable=0` corta el script. Sin script, esas vias se comportan como antes. Al terminar el script: `vx=0`, `vyaw=0`, laser apagado y pantalla `neutral`.
+Mientras `rig_script_running()` es verdadero, el script es el unico dueno. La velocidad de `forward`, `backward`, `turn_left`, `turn_right` y `move` se recorta a 60 en la escala de la llamada (`kRigScriptSpeedCap`) y cada movimiento dura como maximo 10 s si el script no lo renueva o lo detiene. Ctrl-C y un clic del boton BOOT ganan: cortan el script, ponen `vx` y `vyaw` en 0, cancelan el movimiento, llaman `Clear_State(2)` y apagan el laser. El clic no abre la charla. Sin script, el clic sigue alternando la charla y la pulsacion de 3 s sigue borrando NVS. El mando Xbox queda suspendido. `self.dog.move`, las acciones, `Reset`, `set_motor_angle`, `action_loop` y `self.laser.control` lanzan `Script de RIG-Blocks en ejecución` y no cambian `vx`, `vyaw`, `Action_ID` ni el laser. Un paquete de movimiento en `0xFFF0` tampoco cambia `vx`. `self.ble.remote_control` con `enable=0` corta el script. Sin script, esas vias se comportan como antes. Al terminar el script: `vx=0`, `vyaw=0`, laser apagado y pantalla `neutral`.
 
 ## Foto y sonido
 
@@ -23,11 +23,11 @@ El boton, durante un script, es parada de emergencia y no es API del script. El 
 | robot.relax | soportada | EnableAllMotor(0) en main/boards/puppy/motor.cc:53 |
 | robot.reset | soportada | DogMoveCancel en main/boards/puppy/dog_move.cc:60 y Clear_State(2) |
 | robot.shutdown | no soportada | no hay una funcion que apague el robot; reiniciar no es apagarlo |
-| robot.forward | soportada | SetDogSpeed en main/boards/puppy/puppy_board.cc:298; vx = int(2.2*speed), speed -100..100 |
-| robot.backward | soportada | la misma escala con speed negativo |
-| robot.turn_left | soportada | vyaw = int(-2.8*speed); el signo es el de SetDogSpeed |
-| robot.turn_right | soportada | vyaw = int(-2.8*(-speed)) |
-| robot.move | soportada | SetDogSpeed con vx y vyaw, mismas escalas y rango |
+| robot.forward | soportada | escala int(2.2*speed) sobre speed recortado a 60; se apaga a los 10 s si no se renueva |
+| robot.backward | soportada | la misma escala con speed negativo, mismo tope de 60 y mismos 10 s |
+| robot.turn_left | soportada | vyaw = int(-2.8*speed) con speed recortado a 60; 10 s si no se renueva |
+| robot.turn_right | soportada | vyaw = int(-2.8*(-speed)) con el mismo tope y los mismos 10 s |
+| robot.move | soportada | cada eje se recorta a 60 y el movimiento dura como maximo 10 s |
 | robot.stop | soportada | DogMoveCancel en main/boards/puppy/dog_move.cc:60 |
 | robot.wave | soportada | Wave_ID 0x01; espera ACTION_DONE si wait=True (default) |
 | robot.naughty | soportada | Naughty_ID 0x02 |
