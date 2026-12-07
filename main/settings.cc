@@ -93,10 +93,46 @@ void Settings::EraseKey(const std::string& key) {
         auto ret = nvs_erase_key(nvs_handle_, key.c_str());
         if (ret != ESP_ERR_NVS_NOT_FOUND) {
             ESP_ERROR_CHECK(ret);
+            dirty_ = true;
         }
     } else {
         ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
     }
+}
+
+bool Settings::GetBlob(const std::string& key, std::string* value) {
+    if (value == nullptr || nvs_handle_ == 0) {
+        return false;
+    }
+    size_t length = 0;
+    esp_err_t err = nvs_get_blob(nvs_handle_, key.c_str(), nullptr, &length);
+    if (err != ESP_OK) {
+        return false;
+    }
+    value->assign(length, '\0');
+    if (length == 0) {
+        return true;
+    }
+    err = nvs_get_blob(nvs_handle_, key.c_str(), &(*value)[0], &length);
+    if (err != ESP_OK) {
+        value->clear();
+        return false;
+    }
+    value->resize(length);
+    return true;
+}
+
+bool Settings::SetBlob(const std::string& key, const std::string& value) {
+    if (!read_write_ || nvs_handle_ == 0) {
+        return false;
+    }
+    const void* data = value.empty() ? static_cast<const void*>("") : static_cast<const void*>(value.data());
+    esp_err_t err = nvs_set_blob(nvs_handle_, key.c_str(), data, value.size());
+    if (err != ESP_OK) {
+        return false;
+    }
+    dirty_ = true;
+    return true;
 }
 
 void Settings::EraseAll() {

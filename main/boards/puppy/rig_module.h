@@ -6,6 +6,8 @@ class RigHost;
 
 enum class RigCallStatus { Supported, Unsupported, Unknown };
 
+constexpr int kRigScriptSpeedCap = 60;
+
 void RigModuleBind(RigHost* host);
 void RigModuleRegister();
 void RigModuleSetRunningHook(void (*fn)(bool running, void* user), void* user);

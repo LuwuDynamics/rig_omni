@@ -35,6 +35,7 @@
 #include "rig_host.h"
 #include "rig_module.h"
 #include "rig_py.h"
+#include "rig_safety.h"
 
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -279,6 +280,21 @@ private:
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
             if (calibrate_mode == 1) {
+                return;
+            }
+            if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
+                RigStopOps ops;
+                ops.now_ms = [](void*) -> int64_t { return esp_timer_get_time() / 1000; };
+                ops.interrupt = [](void*) { RigPyInterrupt(); };
+                ops.set_velocity = [](float x, float y, void*) {
+                    vx = x;
+                    vyaw = y;
+                };
+                ops.cancel_move = [](void*) { DogMoveCancel(); };
+                ops.clear_state = [](void*) { Clear_State(2); };
+                ops.laser_off = [](void*) { gpio_set_level(LASER_GPIO, 0); };
+                ops.user = nullptr;
+                RigSafetyEmergencyStop(&ops);
                 return;
             }
             auto& app = Application::GetInstance();
@@ -933,9 +949,7 @@ public:
         control_mode = 0;
         motor_speed = 0;
         int64_t now_ms = esp_timer_get_time() / 1000;
-        DogMoveSample sample = DogMoveCommand(now_ms, command_vx, command_vyaw, 0);
-        vx = sample.vx;
-        vyaw = sample.vyaw;
+        RigSafetyCommandMove(now_ms, command_vx, command_vyaw, &vx, &vyaw);
     }
 
     void CancelMove() override {
@@ -1166,6 +1180,7 @@ void RigRunning(bool running, void*) {
 
 void InstallPuppyRig(PuppyBoard* board) {
     static PuppyRigHost host(board);
+    RigSafetySetLog([](const char* line, void*) { ESP_LOGI(TAG, "%s", line); }, nullptr);
     RigModuleBind(&host);
     RigModuleSetRunningHook(RigRunning, nullptr);
     RigPyInit();

@@ -78,8 +78,12 @@ void RigPyDictSetStr(const char* key, const char* data, size_t len);
 const char* RigPyArgKey(int index);
 void RigPyRaise(const char* type_name, const char* message);
 void RigPySetScriptHooks(void (*begin)(void* user), void (*end)(void* user), void* user);
+void RigPySetDiscard(void (*fn)(void* user), void* user);
+void RigPySetExecFile(void (*fn)(const char* name, size_t len, void* user), void* user);
+void RigPyExecNested(const char* source, size_t len);
 
 typedef void (*RigPyFn)(void* user);
+void RigPyRegisterBuiltin(const char* name, RigPyFn fn, void* user);
 void RigPyRegisterFn(const char* module, const char* name, RigPyFn fn, void* user);
 void RigPyRegisterMethod(const char* type_name, const char* method, RigPyFn fn, void* user);
 void RigPyRegisterAttr(const char* type_name, const char* name, RigPyFn fn, void* user);

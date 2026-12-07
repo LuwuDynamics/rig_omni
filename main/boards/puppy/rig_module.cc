@@ -3,6 +3,7 @@
 #include "dog_move.h"
 #include "rig_host.h"
 #include "rig_py.h"
+#include "rig_safety.h"
 
 #include <atomic>
 #include <cstring>
@@ -411,13 +412,18 @@ void Dispatch(void* user) {
         if (!ReadNum(0, "speed", true, 100, &speed) || !SpeedOk(speed)) {
             return;
         }
+        speed = RigSafetyClipAxis(speed);
         if (spec->op == Op::Forward) {
+            RigSafetyNoteCommand(speed, 0);
             g_host->Move(ScaleVx(speed), 0);
         } else if (spec->op == Op::Back) {
+            RigSafetyNoteCommand(-speed, 0);
             g_host->Move(ScaleVx(-speed), 0);
         } else if (spec->op == Op::Left) {
+            RigSafetyNoteCommand(0, speed);
             g_host->Move(0, ScaleYaw(speed));
         } else {
+            RigSafetyNoteCommand(0, -speed);
             g_host->Move(0, ScaleYaw(-speed));
         }
         return;
@@ -434,6 +440,9 @@ void Dispatch(void* user) {
         if (!SpeedOk(vx) || !SpeedOk(vyaw)) {
             return;
         }
+        vx = RigSafetyClipAxis(vx);
+        vyaw = RigSafetyClipAxis(vyaw);
+        RigSafetyNoteCommand(vx, vyaw);
         g_host->Move(ScaleVx(vx), ScaleYaw(vyaw));
         return;
     }
@@ -804,6 +813,7 @@ void rig_script_begin() {
     if (g_running.load() != 0) {
         return;
     }
+    RigSafetyOnScriptBegin();
     g_running.store(1);
     if (g_hook != nullptr) {
         g_hook(true, g_hook_user);
@@ -817,6 +827,7 @@ void rig_script_end() {
     if (g_host != nullptr) {
         g_host->Settle();
     }
+    RigSafetyOnScriptEnd();
     g_running.store(0);
     if (g_hook != nullptr) {
         g_hook(false, g_hook_user);
