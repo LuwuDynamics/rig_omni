@@ -1,0 +1,84 @@
+uuid.servicio bb37a001-b922-4018-8e74-e14824b3a638
+uuid.rx bb37a002-b922-4018-8e74-e14824b3a638
+uuid.tx bb37a003-b922-4018-8e74-e14824b3a638
+nombre.prefijo RIG-
+ble.trozo 20
+ble.pausa_ms 30
+repl.ejecutar 03 w100 03 w200 05 w100 CODIGO 0a w50 04
+repl.detener 03 w50 03
+repl.reinicio_suave 03 w100 04
+repl.prompt >>> 
+llamada robot.status()
+llamada robot.stand()
+llamada robot.relax()
+llamada robot.reset()
+llamada robot.shutdown()
+llamada robot.forward(speed=100)
+llamada robot.backward(speed=100)
+llamada robot.turn_left(speed=100)
+llamada robot.turn_right(speed=100)
+llamada robot.move(vx=0, vyaw=0)
+llamada robot.stop()
+llamada robot.wave(wait=True)
+llamada robot.naughty(wait=True)
+llamada robot.lookup(wait=True)
+llamada robot.swing(wait=True)
+llamada robot.rolling(wait=True)
+llamada robot.angry(wait=True)
+llamada robot.swimming(wait=True)
+llamada robot.pee(wait=True)
+llamada robot.stretch(wait=True)
+llamada robot.bouncing(wait=True)
+llamada robot.shaking(wait=True)
+llamada robot.sit(wait=True)
+llamada robot.scratch(wait=True)
+llamada robot.hug(wait=True)
+llamada robot.keep_sit()
+llamada robot.start_show()
+llamada robot.stop_show()
+llamada robot.set_leg_positions(p1, p2, p3, p4, p5)
+llamada robot.set_angles(a1, a2, a3, a4, a5)
+llamada robot.servo.set_pos(id, pos)
+llamada robot.servo.set_all([p1..p5])
+llamada robot.servo.enable(id, on)
+llamada robot.servo.read_state(id)
+llamada robot.get_imu_data()
+llamada robot.get_pitch()
+llamada robot.get_roll()
+llamada robot.is_shaking(threshold=20.0)
+llamada robot.is_upside_down()
+llamada robot.get_pose()
+llamada robot.on_pose(pose, callback)
+llamada robot.set_pose_threshold(angle=30)
+llamada robot.set_fall_threshold(angle=60)
+llamada robot.imu.accel_x
+llamada robot.imu.accel_y
+llamada robot.imu.accel_z
+llamada robot.imu.get_tilt_direction()
+llamada robot.show_eyes(emotion='neutral')
+llamada robot.show_text(text, x=None, y=None, color=None, font_size=16)
+llamada robot.clear_screen()
+llamada robot.play_sound(name, wait=False)
+llamada robot.stop_sound()
+llamada robot.set_volume(vol)
+llamada robot.beep()
+llamada robot.laser_on()
+llamada robot.laser_off()
+llamada robot.laser_toggle()
+llamada robot.laser_blink(times=3, on_ms=200, off_ms=200)
+llamada robot.take_photo(slot=1)
+llamada robot.show_photo(slot=1)
+llamada robot.preview(duration_s=5, fps=10)
+llamada robot.button.wait_click(timeout_ms=5000)
+llamada robot.button.is_pressed
+llamada robot.connect_gamepad(timeout_ms=10000)
+llamada robot.gamepad.connected
+llamada robot.gamepad.button_pressed(btn)
+llamada robot.set_gamepad_button_action(btn, action)
+llamada robot.speed_up(step=5)
+llamada robot.speed_down(step=5)
+llamada robot.robot_type
+archivos.listar import os\nprint('LS_BEGIN')\nfor _n in os.listdir():\n    print(_n)\nprint('LS_END')\n
+archivos.leer import ubinascii\nprint('RF_BEGIN')\n_f = open('main.py', 'rb')\nwhile True:\n    _b = _f.read(162)\n    if not _b:\n        break\n    print(ubinascii.b2a_base64(_b).decode().strip())\n_f.close()\nprint('RF_END')\n
+archivos.subir import ubinascii\n_f = open('/main.py', 'wb')\n_f.write(ubinascii.a2b_base64('cHJpbnQoMSk='))\n_f.close()\nprint('UPLOAD_OK /main.py', 8)\n
+archivos.borrar import os\ntry:\n    os.remove('/main.py')\n    print('REMOVE_OK /main.py')\nexcept OSError:\n    print('REMOVE_FAIL /main.py')\n
