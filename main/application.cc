@@ -559,7 +559,7 @@ void Application::InitializeProtocol() {
     protocol_input.nvs_websocket_url = ws_settings.GetString("url");
     protocol_input.config_websocket_url = CONFIG_WEBSOCKET_URL;
     if (ChooseBootProtocol(protocol_input) == BootProtocol::kWebsocket) {
-        protocol_ = std::make_unique<WebsocketProtocol>();
+        protocol_ = std::make_shared<WebsocketProtocol>();
 #if CONFIG_BOARD_TYPE_PUPPY
         idle_websocket_ = true;
 #endif
@@ -567,7 +567,7 @@ void Application::InitializeProtocol() {
         if (!protocol_input.ota_has_mqtt) {
             ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
         }
-        protocol_ = std::make_unique<MqttProtocol>();
+        protocol_ = std::make_shared<MqttProtocol>();
     }
 
     protocol_->OnConnected([this]() {
@@ -1307,31 +1307,35 @@ void Application::ArmSessionRetry() {
 }
 
 void Application::IdleOpenTask(void* arg) {
-    auto* published = static_cast<PublishedIdleChannel*>(arg);
-    Application* self = published->app;
-    Protocol* channel = published->channel;
+    PublishedIdleChannel published = *static_cast<PublishedIdleChannel*>(arg);
+    Application* self = published.app;
+    auto* channel = static_cast<Protocol*>(published.channel);
     bool opened = false;
     if (channel != nullptr) {
         opened = channel->OpenAudioChannel();
     }
-    self->Schedule([self, opened]() {
+    self->Schedule([self, opened, published]() {
+        auto* held = static_cast<Protocol*>(published.channel);
         self->opening_idle_session_.store(false);
         self->idle_open_task_ = nullptr;
-        bool live = opened && self->protocol_ && self->protocol_->IsAudioChannelOpened() && self->network_up_ &&
+        bool same = held != nullptr && self->protocol_ && self->protocol_.get() == held;
+        bool live = opened && same && held->IsAudioChannelOpened() && self->network_up_ &&
                     self->GetDeviceState() == kDeviceStateIdle;
         if (!live) {
-            if (opened && self->protocol_ && self->protocol_->IsAudioChannelOpened()) {
-                self->protocol_->CloseAudioChannel();
+            if (opened && held != nullptr && held->IsAudioChannelOpened()) {
+                held->CloseAudioChannel();
             } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
                        self->session_retry_wait_ == 0) {
                 self->ArmSessionRetry();
             }
-            return;
+        } else {
+            self->session_was_open_ = true;
+            self->session_retry_wait_ = 0;
+            self->session_stable_ticks_ = 0;
         }
-        self->session_was_open_ = true;
-        self->session_retry_wait_ = 0;
-        self->session_stable_ticks_ = 0;
+        idle_open_channel = {};
     });
+    published.owner.reset();
     vTaskDelete(NULL);
 }
 
@@ -1386,10 +1390,11 @@ void Application::MaintainIdleSession() {
             session_retry_wait_--;
         }
         opening_idle_session_.store(true);
-        idle_open_channel = PublishIdleChannel(this, protocol_.get());
+        idle_open_channel = PublishIdleChannel(this, protocol_);
         if (xTaskCreate(IdleOpenTask, "idle_open", 8192, &idle_open_channel, 2, &idle_open_task_) != pdPASS) {
             opening_idle_session_.store(false);
             idle_open_task_ = nullptr;
+            idle_open_channel = {};
             ArmSessionRetry();
         }
         return;

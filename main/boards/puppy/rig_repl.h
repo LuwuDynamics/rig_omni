@@ -33,7 +33,6 @@ void RigReplSetLog(void (*fn)(const char* line, void* user), void* user);
 void RigReplOnConnect();
 void RigReplOnSubscribe();
 void RigReplOnDisconnect();
-void RigReplFeed(const uint8_t* data, size_t len, int64_t now_ms);
-void RigReplTick(int64_t now_ms);
+void RigReplFeed(const uint8_t* data, size_t len);
 RigReplMotion RigReplMotionNow();
 size_t RigReplDrain(uint8_t* dst, size_t cap);

@@ -68,13 +68,6 @@ std::string ReadRepoFile(const char* path) {
     return ReadOpened(from_exe);
 }
 
-const char* EyeColorMissingReply(const char* registered) {
-    if (registered != nullptr) {
-        return registered;
-    }
-    return "Missing valid argument: color";
-}
-
 void ExpectBot(const char* color, uint32_t foreground, const char* name) {
     SpeakerFace face = Sentinel();
     SpeakerFace bot;
@@ -125,10 +118,6 @@ int main() {
 
     Expect(std::strcmp(EyeColorMissingArgument(), "Invalid color") == 0,
            "set_eye_color missing color says Invalid color");
-    Expect(std::strcmp(EyeColorMissingReply(nullptr), "Missing valid argument: color") == 0,
-           "a color property without MissingArgument uses the generic reply");
-    Expect(std::strcmp(EyeColorMissingReply(EyeColorMissingArgument()), "Invalid color") == 0,
-           "registered missing color replaces the generic reply");
     const std::string board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
     const std::string header = ReadRepoFile("main/display/eye_color.h");
     Expect(!header.empty() && header.find("EyeColorMissingArgumentMessage") == std::string::npos,
