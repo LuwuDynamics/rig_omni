@@ -3,6 +3,10 @@
 #include "device_state.h"
 
 #include <memory>
+#include <type_traits>
+#include <utility>
+
+class Protocol;
 
 enum class IdleOpenPlace {
     kSkip,
@@ -65,12 +69,13 @@ class Application;
 
 struct PublishedIdleChannel {
     Application* app = nullptr;
-    std::shared_ptr<void> owner;
-    void* channel = nullptr;
+    std::shared_ptr<Protocol> owner;
+    Protocol* channel = nullptr;
 };
 
 template <class T>
-inline PublishedIdleChannel PublishIdleChannel(Application* app, const std::shared_ptr<T>& channel) {
+inline typename std::enable_if<std::is_same<T, Protocol>::value, PublishedIdleChannel>::type
+PublishIdleChannel(Application* app, const std::shared_ptr<T>& channel) {
     PublishedIdleChannel published;
     published.app = app;
     if (channel) {
@@ -78,4 +83,9 @@ inline PublishedIdleChannel PublishIdleChannel(Application* app, const std::shar
         published.channel = channel.get();
     }
     return published;
+}
+
+template <class Continue>
+void TakeIdleChannelForMain(PublishedIdleChannel published, Continue continue_on_main) {
+    continue_on_main(std::move(published));
 }

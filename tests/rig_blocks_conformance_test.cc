@@ -348,14 +348,37 @@ void CheckName(const std::vector<Row>& rows) {
           "nombre.prefijo");
 }
 
+int FirmwareNotifyMax() {
+    const std::string src = ReadRepoFile("main/boards/puppy/rig_repl.cc");
+    const std::string marker = "size_t notify_max = ";
+    const size_t at = src.find(marker);
+    if (at == std::string::npos) {
+        return -1;
+    }
+    size_t i = at + marker.size();
+    int value = 0;
+    bool any = false;
+    while (i < src.size() && src[i] >= '0' && src[i] <= '9') {
+        any = true;
+        value = value * 10 + (src[i] - '0');
+        i++;
+    }
+    if (!any) {
+        return -1;
+    }
+    return value;
+}
+
 void CheckRepl(const std::vector<Row>& rows) {
     const Row* chunk_row = FindOne(rows, "ble.trozo");
     const Row* pause_row = FindOne(rows, "ble.pausa_ms");
     const Row* run_row = FindOne(rows, "repl.ejecutar");
     const Row* stop_row = FindOne(rows, "repl.detener");
+    const Row* reboot_row = FindOne(rows, "repl.reinicio_suave");
     const Row* prompt_row = FindOne(rows, "repl.prompt");
     int chunk = 0;
     int pause = 0;
+    const int notify_max = FirmwareNotifyMax();
     bool chunk_ok = chunk_row != nullptr && ParseInt(chunk_row->val, &chunk) && chunk > 0;
     bool pause_ok = pause_row != nullptr && ParseInt(pause_row->val, &pause) && pause > 0;
     Check(chunk_ok, "ble.trozo");
@@ -364,24 +387,28 @@ void CheckRepl(const std::vector<Row>& rows) {
         return;
     }
 
-    RigReplReset();
-    std::string probe(40, 'a');
-    probe.push_back('\n');
-    RigReplFeed(reinterpret_cast<const uint8_t*>(probe.data()), probe.size());
-    uint8_t note[64];
-    size_t note_n = RigReplDrain(note, sizeof(note));
-    Check(note_n == static_cast<size_t>(chunk), "ble.trozo");
+    if (notify_max <= 0) {
+        Check(false, "repl.notify");
+    } else {
+        RigReplReset();
+        std::string probe(static_cast<size_t>(notify_max) + 20, 'a');
+        probe.push_back('\n');
+        RigReplFeed(reinterpret_cast<const uint8_t*>(probe.data()), probe.size());
+        std::vector<uint8_t> note(static_cast<size_t>(notify_max) + 8);
+        size_t note_n = RigReplDrain(note.data(), note.size());
+        Check(note_n == static_cast<size_t>(notify_max), "repl.notify");
+    }
 
     std::string code_bytes;
-    bool seq_ok = run_row != nullptr && SequenceBytes(run_row->val, "print(1)", &code_bytes);
+    bool seq_ok = run_row != nullptr && SequenceBytes(run_row->val, "print(1)\n", &code_bytes);
     RigReplReset();
-    RigReplSetNotifyMax(static_cast<size_t>(chunk));
     if (seq_ok) {
         FeedChunks(code_bytes, static_cast<size_t>(chunk));
     }
     std::string ran = DrainAll();
     const std::string prompt = prompt_row == nullptr ? std::string() : prompt_row->val;
-    Check(seq_ok && prompt_row != nullptr && ran.find("1\r\n") != std::string::npos && EndsWith(ran, prompt),
+    Check(seq_ok && code_bytes.find("print(1)\n\n") != std::string::npos && prompt_row != nullptr &&
+              ran.find("1\r\n") != std::string::npos && EndsWith(ran, prompt),
           "repl.ejecutar");
     Check(prompt_row != nullptr && prompt == ">>> " && ran.find(prompt) != std::string::npos, "repl.prompt");
 
@@ -399,6 +426,21 @@ void CheckRepl(const std::vector<Row>& rows) {
     Check(stop_ok && sample.vx == 0.0f && sample.vyaw == 0.0f && motion.vx == 0.0f && motion.vyaw == 0.0f &&
               motion.effect == kRigEffectHalt,
           "repl.detener");
+
+    std::string reboot_bytes;
+    bool reboot_ok = reboot_row != nullptr && SequenceBytes(reboot_row->val, "", &reboot_bytes);
+    RigReplReset();
+    DogMoveCommand(0, 22.0f, 0.0f, 0);
+    if (reboot_ok) {
+        FeedChunks(reboot_bytes, static_cast<size_t>(chunk));
+    }
+    std::string reboot_out = DrainAll();
+    DogMoveSample reboot_sample = DogMoveTick(1);
+    RigReplMotion reboot_motion = RigReplMotionNow();
+    Check(reboot_ok && reboot_out.find("soft reboot\r\n>>> ") != std::string::npos && reboot_sample.vx == 0.0f &&
+              reboot_sample.vyaw == 0.0f && reboot_motion.vx == 0.0f && reboot_motion.vyaw == 0.0f &&
+              reboot_motion.effect == kRigEffectHalt,
+          "repl.reinicio_suave");
 }
 
 void CheckCalls(const std::vector<Row>& rows) {
