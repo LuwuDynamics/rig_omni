@@ -1,5 +1,6 @@
 #include "call_message.h"
 
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <type_traits>
@@ -106,14 +107,21 @@ int main() {
         published = {};
         Expect(alive > 0 && scheduled.channel == raw,
                "clearing the published channel leaves the scheduled copy alive");
-        PublishedIdleChannel queued;
-        TakeIdleChannelForMain(std::move(scheduled), [&](PublishedIdleChannel held) {
-            queued = std::move(held);
-        });
-        Expect(!scheduled.owner && queued.channel == raw && alive > 0,
-               "the task hands the protocol to the main continuation");
-        queued = {};
-        Expect(alive == 0, "the main continuation releases the protocol");
+        std::function<void()> queued;
+        int alive_at_schedule = -1;
+        DeliverIdleOpenOnMain(
+            std::move(scheduled),
+            [&](auto callback) {
+                alive_at_schedule = alive;
+                queued = std::move(callback);
+            },
+            [&](PublishedIdleChannel held) {
+                Expect(held.channel == raw && alive > 0, "the schedule callback receives the live protocol");
+            });
+        Expect(!scheduled.owner && alive_at_schedule > 0 && alive > 0,
+               "the task leaves the protocol inside the callback schedule stores");
+        queued();
+        Expect(alive == 0, "the schedule callback releases the protocol when it finishes");
     }
     std::shared_ptr<Protocol> none;
     auto absent = PublishIdleChannel(app, none);
