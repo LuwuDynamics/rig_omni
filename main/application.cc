@@ -1314,8 +1314,10 @@ void Application::IdleOpenTask(void* arg) {
     if (channel != nullptr) {
         opened = channel->OpenAudioChannel();
     }
-    TakeIdleChannelForMain(std::move(published), [self, opened](PublishedIdleChannel published) {
-        self->Schedule([self, opened, published = std::move(published)]() {
+    DeliverIdleOpenOnMain(
+        std::move(published),
+        [self](auto callback) { self->Schedule(std::move(callback)); },
+        [self, opened](PublishedIdleChannel published) {
             Protocol* held = published.channel;
             self->opening_idle_session_.store(false);
             self->idle_open_task_ = nullptr;
@@ -1336,7 +1338,6 @@ void Application::IdleOpenTask(void* arg) {
             }
             idle_open_channel = {};
         });
-    });
     vTaskDelete(NULL);
 }
 

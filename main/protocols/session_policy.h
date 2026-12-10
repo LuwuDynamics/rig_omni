@@ -85,7 +85,7 @@ PublishIdleChannel(Application* app, const std::shared_ptr<T>& channel) {
     return published;
 }
 
-template <class Continue>
-void TakeIdleChannelForMain(PublishedIdleChannel published, Continue continue_on_main) {
-    continue_on_main(std::move(published));
+template <class Schedule, class OnMain>
+void DeliverIdleOpenOnMain(PublishedIdleChannel published, Schedule schedule, OnMain on_main) {
+    schedule([on_main, held = std::move(published)]() mutable { on_main(std::move(held)); });
 }
