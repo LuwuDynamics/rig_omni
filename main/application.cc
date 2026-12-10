@@ -1309,33 +1309,34 @@ void Application::ArmSessionRetry() {
 void Application::IdleOpenTask(void* arg) {
     PublishedIdleChannel published = *static_cast<PublishedIdleChannel*>(arg);
     Application* self = published.app;
-    auto* channel = static_cast<Protocol*>(published.channel);
+    Protocol* channel = published.channel;
     bool opened = false;
     if (channel != nullptr) {
         opened = channel->OpenAudioChannel();
     }
-    self->Schedule([self, opened, published]() {
-        auto* held = static_cast<Protocol*>(published.channel);
-        self->opening_idle_session_.store(false);
-        self->idle_open_task_ = nullptr;
-        bool same = held != nullptr && self->protocol_ && self->protocol_.get() == held;
-        bool live = opened && same && held->IsAudioChannelOpened() && self->network_up_ &&
-                    self->GetDeviceState() == kDeviceStateIdle;
-        if (!live) {
-            if (opened && held != nullptr && held->IsAudioChannelOpened()) {
-                held->CloseAudioChannel();
-            } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
-                       self->session_retry_wait_ == 0) {
-                self->ArmSessionRetry();
+    TakeIdleChannelForMain(std::move(published), [self, opened](PublishedIdleChannel published) {
+        self->Schedule([self, opened, published = std::move(published)]() {
+            Protocol* held = published.channel;
+            self->opening_idle_session_.store(false);
+            self->idle_open_task_ = nullptr;
+            bool same = held != nullptr && self->protocol_ && self->protocol_.get() == held;
+            bool live = opened && same && held->IsAudioChannelOpened() && self->network_up_ &&
+                        self->GetDeviceState() == kDeviceStateIdle;
+            if (!live) {
+                if (opened && held != nullptr && held->IsAudioChannelOpened()) {
+                    held->CloseAudioChannel();
+                } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
+                           self->session_retry_wait_ == 0) {
+                    self->ArmSessionRetry();
+                }
+            } else {
+                self->session_was_open_ = true;
+                self->session_retry_wait_ = 0;
+                self->session_stable_ticks_ = 0;
             }
-        } else {
-            self->session_was_open_ = true;
-            self->session_retry_wait_ = 0;
-            self->session_stable_ticks_ = 0;
-        }
-        idle_open_channel = {};
+            idle_open_channel = {};
+        });
     });
-    published.owner.reset();
     vTaskDelete(NULL);
 }
 

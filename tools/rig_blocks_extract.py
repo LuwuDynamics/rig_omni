@@ -135,6 +135,21 @@ def format_rows(rows):
     return "".join("%s %s\n" % (key, val) for key, val in rows)
 
 
+def missing_keys(got, expected):
+    got_keys = set()
+    for key, _val in got:
+        got_keys.add(key)
+    missing = []
+    seen = set()
+    for key, _val in expected:
+        if key in seen:
+            continue
+        seen.add(key)
+        if key not in got_keys:
+            missing.append(key)
+    return missing
+
+
 def main(argv):
     bundle_dir = None
     fixture = None
@@ -163,6 +178,20 @@ def main(argv):
         return 20
     dest = pathlib.Path(fixture)
     if write:
+        if not rows:
+            print("el bundle no tiene claves", file=sys.stderr)
+            return 20
+        if dest.is_file():
+            try:
+                existing = load_fixture(dest)
+            except OSError:
+                print("no se pudo leer el fixture", file=sys.stderr)
+                return 20
+            missing = missing_keys(rows, existing)
+            if missing:
+                for key in missing:
+                    print(key)
+                return 10
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(format_rows(rows).encode("utf-8"))

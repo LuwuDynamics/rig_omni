@@ -16,15 +16,15 @@ El extractor solo escribe UUID, el prefijo de nombre, las secuencias del REPL, l
 
 0. El bundle y el fixture coinciden.
 
-10. Alguna clave cambió. El comando imprime una clave por línea, por ejemplo `uuid.servicio`. No copies texto del bundle al repo. Confirma el valor nuevo en el bundle, y solo entonces regenera el fixture:
+10. Alguna clave cambió, o `--write` dejaría fuera una clave que el fixture ya tiene. El comando imprime una clave por línea, por ejemplo `uuid.servicio`. Ese `--write` no toca el fixture. No copies texto del bundle al repo. Si el valor de una clave cambió y ninguna clave falta, confirma el valor en el bundle y regenera:
 
 ```
 python tools/rig_blocks_extract.py --bundle-dir <carpeta con los .js> --fixture tests/fixtures/rig_blocks_ide_expectations.txt --write
 ```
 
-Revisa el diff del fixture antes de commitearlo. Si el bundle cambió de forma y el extractor no reconoce una clave, hay que ajustar el extractor en un cambio aparte. El fixture sigue siendo solo nombres, UUID, secuencias y firmas.
+Revisa el diff del fixture antes de commitearlo. Si el bundle cambió de forma y el extractor no reconoce una clave, ajusta el extractor en un cambio aparte. El fixture sigue siendo solo nombres, UUID, secuencias y firmas.
 
-20. No se pudo leer la carpeta, no hay ningún `.js`, o no se pudo leer el fixture.
+20. No se pudo leer la carpeta, no hay ningún `.js`, no se pudo leer el fixture, o `--write` no encontró ninguna clave. En ese último caso el fixture no se toca.
 
 ## Qué busca el extractor
 
@@ -38,4 +38,4 @@ El banco sintético `tests/fixtures/rig_blocks_mini_bundle/` usa la misma forma 
 - Un arreglo `const llamadas = [ "robot...." ]`.
 - Constantes `archivosListar`, `archivosLeer`, `archivosSubir` y `archivosBorrar`.
 
-El bundle real puede estar minificado y no usar estos nombres. En ese caso el comando sale con 10 o con 20. Eso es la señal de que el IDE cambió de forma. Lo revisa quien tenga el bundle delante.
+El bundle real puede estar minificado y no usar estos nombres. En ese caso el comando sale con 10 o con 20. `--write` con cero claves sale 20. `--write` que perdería una clave del fixture sale 10. Ninguno de los dos reemplaza el fixture. Eso es la señal de que el IDE cambió de forma. Lo revisa quien tenga el bundle delante.

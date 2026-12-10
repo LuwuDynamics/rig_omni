@@ -1,8 +1,32 @@
 #include "call_message.h"
-#include "session_policy.h"
 
 #include <iostream>
 #include <memory>
+#include <type_traits>
+#include <utility>
+
+class Protocol {
+public:
+    explicit Protocol(int* alive) : alive_(alive) { *alive_ += 1; }
+    ~Protocol() { *alive_ -= 1; }
+
+private:
+    int* alive_;
+};
+
+#include "session_policy.h"
+
+template <class T>
+struct CanPublish {
+    template <class U, class = decltype(PublishIdleChannel(static_cast<Application*>(nullptr),
+                                                           std::declval<const std::shared_ptr<U>&>()))>
+    static std::true_type test(int);
+    template <class>
+    static std::false_type test(...);
+    static constexpr bool value = decltype(test<T>(0))::value;
+};
+
+struct OtherChannel {};
 
 namespace {
 
@@ -67,16 +91,11 @@ int main() {
     Expect(WakeContinuesOnOpenIdle(kDeviceStateIdle, true), "wake word continues when idle already has a channel");
     Expect(!WakeContinuesOnOpenIdle(kDeviceStateListening, true), "listening does not use the idle channel path");
 
-    struct IdleOwnerProbe {
-        int* alive = nullptr;
-        explicit IdleOwnerProbe(int* alive) : alive(alive) { *alive += 1; }
-        ~IdleOwnerProbe() { *alive -= 1; }
-    };
     auto app = reinterpret_cast<Application*>(static_cast<uintptr_t>(1));
     int alive = 0;
     {
-        auto owned = std::make_shared<IdleOwnerProbe>(&alive);
-        IdleOwnerProbe* raw = owned.get();
+        auto owned = std::make_shared<Protocol>(&alive);
+        Protocol* raw = owned.get();
         auto published = PublishIdleChannel(app, owned);
         auto scheduled = published;
         Expect(published.app == app && published.channel == raw,
@@ -87,12 +106,20 @@ int main() {
         published = {};
         Expect(alive > 0 && scheduled.channel == raw,
                "clearing the published channel leaves the scheduled copy alive");
-        scheduled = {};
-        Expect(alive == 0, "the scheduled copy releases the protocol when it returns");
+        PublishedIdleChannel queued;
+        TakeIdleChannelForMain(std::move(scheduled), [&](PublishedIdleChannel held) {
+            queued = std::move(held);
+        });
+        Expect(!scheduled.owner && queued.channel == raw && alive > 0,
+               "the task hands the protocol to the main continuation");
+        queued = {};
+        Expect(alive == 0, "the main continuation releases the protocol");
     }
-    std::shared_ptr<IdleOwnerProbe> none;
+    std::shared_ptr<Protocol> none;
     auto absent = PublishIdleChannel(app, none);
     Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");
+    Expect(CanPublish<Protocol>::value && !CanPublish<OtherChannel>::value,
+           "publish accepts a protocol and rejects another type");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
