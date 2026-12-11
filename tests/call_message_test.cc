@@ -123,6 +123,51 @@ int main() {
         queued();
         Expect(alive == 0, "the schedule callback releases the protocol when it finishes");
     }
+    {
+        auto owned = std::make_shared<Protocol>(&alive);
+        Protocol* raw = owned.get();
+        auto published = PublishIdleChannel(app, owned);
+        owned.reset();
+        std::function<void()> queued;
+        int open_calls = 0;
+        bool opened_seen = false;
+        OpenIdleChannelOffMain(
+            published,
+            [&](Protocol* channel) {
+                open_calls++;
+                Expect(channel == raw, "idle open calls open on the published protocol");
+                return true;
+            },
+            [&](auto callback) { queued = std::move(callback); },
+            [&](bool opened, PublishedIdleChannel held) {
+                opened_seen = opened;
+                Expect(held.owner && held.channel == raw && alive > 0,
+                       "idle open hands the published owner to the main callback");
+            });
+        Expect(open_calls == 1 && published.channel == raw && alive > 0,
+               "idle open keeps the caller's copy and opens the published protocol once");
+        queued();
+        Expect(opened_seen, "idle open reports the open result on main");
+        published = {};
+        Expect(alive == 0, "the idle-open callback releases the protocol when it finishes");
+    }
+    {
+        int open_calls = 0;
+        std::function<void()> queued;
+        OpenIdleChannelOffMain(
+            PublishIdleChannel(app, std::shared_ptr<Protocol>{}),
+            [&](Protocol*) {
+                open_calls++;
+                return true;
+            },
+            [&](auto callback) { queued = std::move(callback); },
+            [&](bool opened, PublishedIdleChannel held) {
+                Expect(!opened && held.channel == nullptr && !held.owner,
+                       "idle open with no protocol delivers an empty channel");
+            });
+        Expect(open_calls == 0, "idle open does not call open without a protocol");
+        queued();
+    }
     std::shared_ptr<Protocol> none;
     auto absent = PublishIdleChannel(app, none);
     Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");

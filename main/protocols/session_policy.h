@@ -89,3 +89,16 @@ template <class Schedule, class OnMain>
 void DeliverIdleOpenOnMain(PublishedIdleChannel published, Schedule schedule, OnMain on_main) {
     schedule([on_main, held = std::move(published)]() mutable { on_main(std::move(held)); });
 }
+
+template <class OpenChannel, class Schedule, class OnMain>
+void OpenIdleChannelOffMain(PublishedIdleChannel published, OpenChannel open_channel, Schedule schedule,
+                            OnMain on_main) {
+    Protocol* channel = published.channel;
+    bool opened = false;
+    if (channel != nullptr) {
+        opened = open_channel(channel);
+    }
+    DeliverIdleOpenOnMain(std::move(published), std::move(schedule), [on_main, opened](PublishedIdleChannel held) {
+        on_main(opened, std::move(held));
+    });
+}

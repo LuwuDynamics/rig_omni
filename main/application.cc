@@ -1307,17 +1307,13 @@ void Application::ArmSessionRetry() {
 }
 
 void Application::IdleOpenTask(void* arg) {
-    PublishedIdleChannel published = *static_cast<PublishedIdleChannel*>(arg);
-    Application* self = published.app;
-    Protocol* channel = published.channel;
-    bool opened = false;
-    if (channel != nullptr) {
-        opened = channel->OpenAudioChannel();
-    }
-    DeliverIdleOpenOnMain(
-        std::move(published),
+    auto* slot = static_cast<PublishedIdleChannel*>(arg);
+    Application* self = slot->app;
+    OpenIdleChannelOffMain(
+        *slot,
+        [](Protocol* channel) { return channel->OpenAudioChannel(); },
         [self](auto callback) { self->Schedule(std::move(callback)); },
-        [self, opened](PublishedIdleChannel published) {
+        [self](bool opened, PublishedIdleChannel published) {
             Protocol* held = published.channel;
             self->opening_idle_session_.store(false);
             self->idle_open_task_ = nullptr;
