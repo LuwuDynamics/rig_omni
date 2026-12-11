@@ -141,14 +141,15 @@ int main() {
             [&](auto callback) { queued = std::move(callback); },
             [&](bool opened, PublishedIdleChannel held) {
                 opened_seen = opened;
-                Expect(held.owner && held.channel == raw && alive > 0,
+                Expect(held.app == app && held.owner && held.owner.get() == raw && alive > 0,
                        "idle open hands the published owner to the main callback");
             });
-        Expect(open_calls == 1 && published.channel == raw && alive > 0,
+        Expect(open_calls == 1 && published.owner && published.owner.get() == raw,
                "idle open keeps the caller's copy and opens the published protocol once");
+        published = {};
+        Expect(alive > 0, "the queued callback keeps the protocol after the caller drops it");
         queued();
         Expect(opened_seen, "idle open reports the open result on main");
-        published = {};
         Expect(alive == 0, "the idle-open callback releases the protocol when it finishes");
     }
     {
